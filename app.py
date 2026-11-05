@@ -1,0 +1,1066 @@
+
+# Importa as ferramentas necessárias
+
+
+from flask import (
+    Flask,
+    render_template,
+    request,
+    redirect,
+    url_for
+)
+
+from database import conectar
+
+from datetime import date
+
+from decimal import Decimal, InvalidOperation
+
+from mysql.connector import Error
+
+
+
+# Cria a aplicação Flask
+
+app = Flask(__name__)
+
+
+
+# =====================================
+# FUNÇÃO PARA FORMATAR VALORES EM REAIS
+# =====================================
+
+def formatar_moeda(valor):
+
+    valor = Decimal(str(valor or 0))
+
+    valor_formatado = f"{valor:,.2f}"
+
+    valor_formatado = (
+        valor_formatado
+        .replace(",", "X")
+        .replace(".", ",")
+        .replace("X", ".")
+    )
+
+    return f"R$ {valor_formatado}"
+
+
+# =====================================
+# CONVERTER VALORES NO PADRÃO BRASILEIRO
+# =====================================
+
+def converter_valor(valor_texto):
+
+    texto = valor_texto.strip()
+
+    texto = texto.replace("R$", "").replace(" ", "")
+
+    if not texto:
+        raise ValueError("Informe o valor da receita.")
+
+    if "." in texto and "," in texto:
+
+        if texto.rfind(",") > texto.rfind("."):
+
+            texto = texto.replace(".", "").replace(",", ".")
+
+        else:
+
+            texto = texto.replace(",", "")
+
+    elif "," in texto:
+
+        partes = texto.split(",")
+
+        if len(partes) == 2 and len(partes[1]) == 3:
+
+            texto = "".join(partes)
+
+        elif len(partes) == 2:
+
+            texto = partes[0] + "." + partes[1]
+
+        else:
+
+            texto = "".join(partes)
+
+    elif "." in texto:
+
+        partes = texto.split(".")
+
+        if len(partes) == 2 and len(partes[1]) == 3:
+
+            texto = "".join(partes)
+
+        elif len(partes) > 2:
+
+            texto = "".join(partes)
+
+    valor = Decimal(texto)
+
+    return valor.quantize(Decimal("0.01"))
+
+
+# =====================================
+# PÁGINA INICIAL
+# =====================================
+
+@app.route("/")
+def inicio():
+
+    # Identifica o mês atual
+
+    hoje = date.today()
+
+    inicio_mes = hoje.replace(day=1)
+
+    if hoje.month == 12:
+        proximo_mes = date(hoje.year + 1, 1, 1)
+    else:
+        proximo_mes = date(hoje.year, hoje.month + 1, 1)
+
+    meses = [
+        "Janeiro", "Fevereiro", "Março",
+        "Abril", "Maio", "Junho",
+        "Julho", "Agosto", "Setembro",
+        "Outubro", "Novembro", "Dezembro"
+    ]
+
+    mes_atual = f"{meses[hoje.month - 1]} de {hoje.year}"
+
+    conexao = None
+    cursor = None
+
+    try:
+
+        # Conecta ao MySQL
+
+        conexao = conectar()
+
+        cursor = conexao.cursor(dictionary=True)
+
+
+        # =====================================
+        # CONSULTA AS RECEITAS DO MÊS
+        # =====================================
+
+        cursor.execute("""
+            SELECT COALESCE(SUM(valor), 0) AS total
+            FROM receitas
+            WHERE data_recebimento >= %s
+            AND data_recebimento < %s
+        """, (inicio_mes, proximo_mes))
+
+        receitas_total = cursor.fetchone()["total"] or Decimal("0.00")
+
+
+        # =====================================
+        # CONSULTA AS DESPESAS POR CATEGORIA
+        # =====================================
+
+        cursor.execute("""
+            SELECT
+                c.tipo,
+                COALESCE(SUM(m.valor), 0) AS total
+
+            FROM (
+
+                SELECT
+                    d.categoria_id,
+                    d.valor
+
+                FROM despesas d
+
+                WHERE d.data_despesa >= %s
+                AND d.data_despesa < %s
+
+                UNION ALL
+
+                SELECT
+                    cc.categoria_id,
+                    pc.valor
+
+                FROM parcelas_cartao pc
+
+                INNER JOIN faturas f
+                    ON f.id = pc.fatura_id
+
+                INNER JOIN compras_cartao cc
+                    ON cc.id = pc.compra_id
+
+                WHERE f.mes_referencia >= %s
+                AND f.mes_referencia < %s
+
+            ) AS m
+
+            INNER JOIN categorias c
+                ON c.id = m.categoria_id
+
+            GROUP BY c.tipo
+
+        """, (
+            inicio_mes,
+            proximo_mes,
+            inicio_mes,
+            proximo_mes
+        ))
+
+        categorias = cursor.fetchall()
+
+        essenciais = Decimal("0.00")
+        nao_essenciais = Decimal("0.00")
+
+        for categoria in categorias:
+
+            if categoria["tipo"] == "ESSENCIAL":
+                essenciais = categoria["total"]
+
+            elif categoria["tipo"] == "NAO_ESSENCIAL":
+                nao_essenciais = categoria["total"]
+
+
+        # =====================================
+        # CONSULTA AS PARCELAS DOS CARTÕES
+        # =====================================
+
+        cursor.execute("""
+            SELECT COALESCE(SUM(pc.valor), 0) AS total
+
+            FROM parcelas_cartao pc
+
+            INNER JOIN faturas f
+                ON f.id = pc.fatura_id
+
+            WHERE f.mes_referencia >= %s
+            AND f.mes_referencia < %s
+
+        """, (inicio_mes, proximo_mes))
+
+        compras_cartao = cursor.fetchone()["total"] or Decimal("0.00")
+
+
+        # =====================================
+        # CALCULA O RESULTADO FINANCEIRO
+        # =====================================
+
+        despesas_total = essenciais + nao_essenciais
+
+        resultado_mes = receitas_total - despesas_total
+
+
+  
+        # =====================================
+        # CALCULA O GRÁFICO
+        # =====================================
+
+        if despesas_total > 0:
+
+            essenciais_graus = float(
+                (essenciais / despesas_total) * Decimal("360")
+            )
+
+            grafico_despesas = (
+                f"conic-gradient("
+                f"#16A36A 0deg {essenciais_graus}deg, "
+                f"#E9A23B {essenciais_graus}deg 360deg)"
+            )
+
+        else:
+
+            grafico_despesas = (
+                "conic-gradient(#E8EDF3 0deg 360deg)"
+            )
+
+
+        # =====================================
+        # CONSULTA AS ÚLTIMAS MOVIMENTAÇÕES
+        # =====================================
+
+        cursor.execute("""
+            SELECT
+                tipo_movimentacao,
+                descricao,
+                valor,
+                data_movimentacao,
+                categoria
+
+            FROM (
+
+                SELECT
+                    'RECEITA' AS tipo_movimentacao,
+                    r.descricao,
+                    r.valor,
+                    r.data_recebimento AS data_movimentacao,
+                    'Receita' AS categoria,
+                    r.id AS ordem_id
+
+                FROM receitas r
+
+                UNION ALL
+
+                SELECT
+                    'DESPESA' AS tipo_movimentacao,
+                    d.descricao,
+                    d.valor,
+                    d.data_despesa AS data_movimentacao,
+                    c.nome AS categoria,
+                    d.id AS ordem_id
+
+                FROM despesas d
+
+                INNER JOIN categorias c
+                    ON c.id = d.categoria_id
+
+            ) AS movimentacoes
+
+            ORDER BY data_movimentacao DESC, ordem_id DESC
+
+            LIMIT 10
+        """)
+
+        movimentacoes = cursor.fetchall()
+
+
+        # =====================================
+        # FORMATA AS MOVIMENTAÇÕES
+        # =====================================
+
+        for movimentacao in movimentacoes:
+
+            movimentacao["valor_formatado"] = formatar_moeda(
+                movimentacao["valor"]
+            )
+
+            movimentacao["data_formatada"] = (
+                movimentacao["data_movimentacao"].strftime("%d/%m/%Y")
+            )
+
+            if movimentacao["tipo_movimentacao"] == "RECEITA":
+
+                movimentacao["tipo_label"] = "Receita"
+                movimentacao["sinal"] = "+"
+
+            else:
+
+                movimentacao["tipo_label"] = "Despesa"
+                movimentacao["sinal"] = "-"
+
+
+        # =====================================
+        # ENVIA OS DADOS PARA O HTML
+        # =====================================
+
+        return render_template(
+            "index.html",
+            mes_atual=mes_atual,
+            receitas_total=formatar_moeda(receitas_total),
+            despesas_total=formatar_moeda(despesas_total),
+            resultado_mes=formatar_moeda(resultado_mes),
+            essenciais_total=formatar_moeda(essenciais),
+            nao_essenciais_total=formatar_moeda(nao_essenciais),
+            compras_cartao_total=formatar_moeda(compras_cartao),
+            grafico_despesas=grafico_despesas,
+            movimentacoes=movimentacoes
+        )
+
+
+    finally:
+        # Fecha o cursor e a conexão
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None and conexao.is_connected():
+            conexao.close()
+
+
+# =====================================
+# CADASTRO DE SALARIOS E RECEITAS
+# =====================================
+
+@app.route("/receitas", methods=["GET", "POST"])
+def gerenciar_receitas():
+
+    mensagem = None
+    erro = None
+
+    # Verifica se o formulário foi enviado
+
+    if request.method == "POST":
+
+        descricao = request.form.get("descricao", "").strip()
+
+        tipo = request.form.get("tipo", "")
+
+        valor_texto = request.form.get("valor", "")
+
+        data_texto = request.form.get("data_recebimento", "")
+
+        observacoes = request.form.get("observacoes", "").strip()
+
+        conexao = None
+        cursor = None
+
+        try:
+
+            # Valida a descrição
+
+            if not descricao:
+                raise ValueError("Informe a descrição da receita.")
+
+            # Valida o tipo de receita
+
+            if tipo not in ["SALARIO", "RENDA_EXTRA", "OUTRA"]:
+                raise ValueError("Selecione um tipo de receita válido.")
+
+            # Converte o valor para decimal
+
+            valor = converter_valor(valor_texto)
+
+            if valor <= 0:
+                raise ValueError("O valor precisa ser maior que zero.")
+
+            # Converte a data
+
+            data_recebimento = date.fromisoformat(data_texto)
+
+            # Conecta ao banco de dados
+
+            conexao = conectar()
+
+            cursor = conexao.cursor()
+
+            # Insere a receita no MySQL
+
+            cursor.execute("""
+                INSERT INTO receitas (
+                    descricao,
+                    tipo,
+                    valor,
+                    data_recebimento,
+                    observacoes
+                )
+                VALUES (%s, %s, %s, %s, %s)
+            """, (
+                descricao,
+                tipo,
+                valor,
+                data_recebimento,
+                observacoes or None
+            ))
+
+            # Confirma a gravação
+
+            conexao.commit()
+
+            # Redireciona após salvar
+
+            return redirect(
+                url_for("gerenciar_receitas", salvo="1")
+            )
+
+        except (InvalidOperation, ValueError) as erro_validacao:
+
+            erro = str(erro_validacao)
+
+        except Error as erro_banco:
+
+            print("Erro MySQL:", erro_banco)
+
+            erro = "Não foi possível salvar. Verifique o banco de dados."
+
+        finally:
+
+            if cursor is not None:
+                cursor.close()
+
+            if conexao is not None and conexao.is_connected():
+                conexao.close()
+
+
+    # =====================================
+    # CONSULTA AS RECEITAS CADASTRADAS
+    # =====================================
+
+    conexao = None
+    cursor = None
+
+    receitas = []
+
+    try:
+
+        conexao = conectar()
+
+        cursor = conexao.cursor(dictionary=True)
+
+        cursor.execute("""
+            SELECT
+                id,
+                descricao,
+                tipo,
+                valor,
+                data_recebimento,
+                observacoes
+
+            FROM receitas
+
+            ORDER BY data_recebimento DESC, id DESC
+
+            LIMIT 50
+        """)
+
+        receitas = cursor.fetchall()
+
+    except Error as erro_banco:
+
+        print("Erro ao consultar receitas:", erro_banco)
+
+        erro = erro or "Não foi possível consultar as receitas."
+
+    finally:
+
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None and conexao.is_connected():
+            conexao.close()
+
+
+    # Prepara os valores para exibição
+
+    tipos = {
+        "SALARIO": "Salário",
+        "RENDA_EXTRA": "Renda extra",
+        "OUTRA": "Outra receita"
+    }
+
+    for receita in receitas:
+
+        receita["valor_formatado"] = formatar_moeda(
+            receita["valor"]
+        )
+
+        receita["data_formatada"] = (
+            receita["data_recebimento"].strftime("%d/%m/%Y")
+        )
+
+        receita["tipo_label"] = tipos.get(
+            receita["tipo"],
+            receita["tipo"]
+        )
+
+
+    if request.args.get("salvo") == "1":
+        mensagem = "Receita cadastrada com sucesso!"
+
+
+    return render_template(
+        "receitas.html",
+        receitas=receitas,
+        hoje=date.today().isoformat(),
+        mensagem=mensagem,
+        erro=erro
+    )
+
+
+# =====================================
+# CADASTRO DE GASTOS ESSENCIAIS
+# =====================================
+
+@app.route("/gastos-essenciais", methods=["GET", "POST"])
+def gerenciar_gastos_essenciais():
+
+    mensagem = None
+    erro = None
+
+    # Verifica se o formulário foi enviado
+
+    if request.method == "POST":
+
+        descricao = request.form.get("descricao", "").strip()
+
+        categoria_id_texto = request.form.get("categoria_id", "")
+
+        valor_texto = request.form.get("valor", "")
+
+        data_despesa_texto = request.form.get("data_despesa", "")
+
+        forma_pagamento = request.form.get("forma_pagamento", "")
+
+        observacoes = request.form.get("observacoes", "").strip()
+
+        conexao = None
+        cursor = None
+
+        try:
+
+            # Valida a descrição
+
+            if not descricao:
+                raise ValueError("Informe a descrição da despesa.")
+
+            # Valida a categoria
+
+            categoria_id = int(categoria_id_texto)
+
+            # Converte o valor para decimal
+
+            valor = converter_valor(valor_texto)
+
+            if valor <= 0:
+                raise ValueError("O valor precisa ser maior que zero.")
+
+            # Converte a data
+
+            data_despesa = date.fromisoformat(data_despesa_texto)
+
+            # Valida a forma de pagamento
+
+            formas_validas = [
+                "PIX",
+                "DEBITO",
+                "DINHEIRO",
+                "TRANSFERENCIA",
+                "BOLETO",
+                "OUTRO"
+            ]
+
+            if forma_pagamento not in formas_validas:
+                raise ValueError("Selecione uma forma de pagamento válida.")
+
+            # Conecta ao MySQL
+
+            conexao = conectar()
+
+            cursor = conexao.cursor()
+
+            # Confirma que a categoria é essencial
+
+            cursor.execute("""
+                SELECT id
+                FROM categorias
+                WHERE id = %s
+                AND tipo = 'NAO_ESSENCIAL'
+                AND ativa = TRUE
+            """, (categoria_id,))
+
+            categoria = cursor.fetchone()
+
+            if categoria is None:
+                raise ValueError("Selecione uma categoria essencial válida.")
+
+            # Registra a despesa
+
+            cursor.execute("""
+                INSERT INTO despesas (
+                    categoria_id,
+                    descricao,
+                    valor,
+                    data_despesa,
+                    forma_pagamento,
+                    observacoes
+                )
+                VALUES (%s, %s, %s, %s, %s, %s)
+            """, (
+                categoria_id,
+                descricao,
+                valor,
+                data_despesa,
+                forma_pagamento,
+                observacoes or None
+            ))
+
+            # Confirma a gravação
+
+            conexao.commit()
+
+            return redirect(
+                url_for("gerenciar_gastos_essenciais", salvo="1")
+            )
+
+        except (InvalidOperation, ValueError) as erro_validacao:
+
+            erro = str(erro_validacao)
+
+        except Error as erro_banco:
+
+            print("Erro MySQL:", erro_banco)
+
+            if conexao is not None and conexao.is_connected():
+                conexao.rollback()
+
+            erro = "Não foi possível salvar a despesa."
+
+        finally:
+
+            if cursor is not None:
+                cursor.close()
+
+            if conexao is not None and conexao.is_connected():
+                conexao.close()
+
+
+    # =====================================
+    # CONSULTAR CATEGORIAS ESSENCIAIS
+    # =====================================
+
+    conexao = None
+    cursor = None
+
+    categorias = []
+    despesas = []
+
+    try:
+
+        conexao = conectar()
+
+        cursor = conexao.cursor(dictionary=True)
+
+        # Busca as categorias cadastradas
+
+        cursor.execute("""
+            SELECT id, nome
+            FROM categorias
+            WHERE tipo = 'NAO_ESSENCIAL'
+            AND ativa = TRUE
+            ORDER BY nome
+        """)
+
+        categorias = cursor.fetchall()
+
+
+        # Busca as últimas despesas
+
+        cursor.execute("""
+            SELECT
+                d.id,
+                d.descricao,
+                d.valor,
+                d.data_despesa,
+                d.forma_pagamento,
+                c.nome AS categoria
+
+            FROM despesas d
+
+            INNER JOIN categorias c
+                ON c.id = d.categoria_id
+
+            WHERE c.tipo = 'NAO_ESSENCIAL'
+
+            ORDER BY d.data_despesa DESC, d.id DESC
+
+            LIMIT 50
+        """)
+
+        despesas = cursor.fetchall()
+
+    except Error as erro_banco:
+
+        print("Erro ao consultar despesas:", erro_banco)
+
+        erro = erro or "Não foi possível consultar as despesas."
+
+    finally:
+
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None and conexao.is_connected():
+            conexao.close()
+
+
+    # =====================================
+    # FORMATAR INFORMAÇÕES
+    # =====================================
+
+    formas = {
+        "PIX": "PIX",
+        "DEBITO": "Débito",
+        "DINHEIRO": "Dinheiro",
+        "TRANSFERENCIA": "Transferência",
+        "BOLETO": "Boleto",
+        "OUTRO": "Outro"
+    }
+
+    for despesa in despesas:
+
+        despesa["valor_formatado"] = formatar_moeda(
+            despesa["valor"]
+        )
+
+        despesa["data_formatada"] = (
+            despesa["data_despesa"].strftime("%d/%m/%Y")
+        )
+
+        despesa["forma_label"] = formas.get(
+            despesa["forma_pagamento"],
+            despesa["forma_pagamento"]
+        )
+
+
+    if request.args.get("salvo") == "1":
+
+        mensagem = "Despesa essencial cadastrada com sucesso!"
+
+
+    return render_template(
+        "gastos_essenciais.html",
+        categorias=categorias,
+        despesas=despesas,
+        hoje=date.today().isoformat(),
+        mensagem=mensagem,
+        erro=erro
+    )
+
+@app.route("/gastos-nao-essenciais", methods=["GET", "POST"])
+def gerenciar_gastos_nao_essenciais():
+    mensagem = None
+    erro = None
+
+    # Verifica se o formulário foi enviado
+
+    if request.method == "POST":
+
+        descricao = request.form.get("descricao", "").strip()
+
+        categoria_id_texto = request.form.get("categoria_id", "")
+
+        valor_texto = request.form.get("valor", "")
+
+        data_despesa_texto = request.form.get("data_despesa", "")
+
+        forma_pagamento = request.form.get("forma_pagamento", "")
+
+        observacoes = request.form.get("observacoes", "").strip()
+
+        conexao = None
+        cursor = None
+
+        try:
+
+            # Valida a descrição
+
+            if not descricao:
+                raise ValueError("Informe a descrição da despesa.")
+
+            # Valida a categoria
+
+            categoria_id = int(categoria_id_texto)
+
+            # Converte o valor para decimal
+
+            valor = converter_valor(valor_texto)
+
+            if valor <= 0:
+                raise ValueError("O valor precisa ser maior que zero.")
+
+            # Converte a data
+
+            data_despesa = date.fromisoformat(data_despesa_texto)
+
+            # Valida a forma de pagamento
+
+            formas_validas = [
+                "PIX",
+                "DEBITO",
+                "DINHEIRO",
+                "TRANSFERENCIA",
+                "BOLETO",
+                "OUTRO"
+            ]
+
+            if forma_pagamento not in formas_validas:
+                raise ValueError("Selecione uma forma de pagamento válida.")
+
+            # Conecta ao MySQL
+
+            conexao = conectar()
+
+            cursor = conexao.cursor()
+
+            # Confirma que a categoria é essencial
+
+            cursor.execute("""
+                SELECT id
+                FROM categorias
+                WHERE id = %s
+                AND tipo = 'NAO_ESSENCIAL'
+                AND ativa = TRUE
+            """, (categoria_id,))
+
+            categoria = cursor.fetchone()
+
+            if categoria is None:
+                raise ValueError("Selecione uma categoria não essencial válida.")
+
+            # Registra a despesa
+
+            cursor.execute("""
+                INSERT INTO despesas (
+                    categoria_id,
+                    descricao,
+                    valor,
+                    data_despesa,
+                    forma_pagamento,
+                    observacoes
+                )
+                VALUES (%s, %s, %s, %s, %s, %s)
+            """, (
+                categoria_id,
+                descricao,
+                valor,
+                data_despesa,
+                forma_pagamento,
+                observacoes or None
+            ))
+
+            # Confirma a gravação
+
+            conexao.commit()
+
+            return redirect(
+                url_for("gerenciar_gastos_nao_essenciais", salvo="1")
+            )
+
+        except (InvalidOperation, ValueError) as erro_validacao:
+
+            erro = str(erro_validacao)
+
+        except Error as erro_banco:
+
+            print("Erro MySQL:", erro_banco)
+
+            if conexao is not None and conexao.is_connected():
+                conexao.rollback()
+
+            erro = "Não foi possível salvar a despesa."
+
+        finally:
+
+            if cursor is not None:
+                cursor.close()
+
+            if conexao is not None and conexao.is_connected():
+                conexao.close()
+
+
+    # =====================================
+    # CONSULTAR CATEGORIAS ESSENCIAIS
+    # =====================================
+
+    conexao = None
+    cursor = None
+
+    categorias = []
+    despesas = []
+
+    try:
+
+        conexao = conectar()
+
+        cursor = conexao.cursor(dictionary=True)
+
+        # Busca as categorias cadastradas
+
+        cursor.execute("""
+            SELECT id, nome
+            FROM categorias
+            WHERE tipo = 'NAO_ESSENCIAL'
+            AND ativa = TRUE
+            ORDER BY nome
+        """)
+
+        categorias = cursor.fetchall()
+
+
+        # Busca as últimas despesas
+
+        cursor.execute("""
+            SELECT
+                d.id,
+                d.descricao,
+                d.valor,
+                d.data_despesa,
+                d.forma_pagamento,
+                c.nome AS categoria
+
+            FROM despesas d
+
+            INNER JOIN categorias c
+                ON c.id = d.categoria_id
+
+            WHERE c.tipo = 'NAO_ESSENCIAL'
+
+            ORDER BY d.data_despesa DESC, d.id DESC
+
+            LIMIT 50
+        """)
+
+        despesas = cursor.fetchall()
+
+    except Error as erro_banco:
+
+        print("Erro ao consultar despesas:", erro_banco)
+
+        erro = erro or "Não foi possível consultar as despesas."
+
+    finally:
+
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None and conexao.is_connected():
+            conexao.close()
+
+
+    # =====================================
+    # FORMATAR INFORMAÇÕES
+    # =====================================
+
+    formas = {
+        "PIX": "PIX",
+        "DEBITO": "Débito",
+        "DINHEIRO": "Dinheiro",
+        "TRANSFERENCIA": "Transferência",
+        "BOLETO": "Boleto",
+        "OUTRO": "Outro"
+    }
+
+    for despesa in despesas:
+
+        despesa["valor_formatado"] = formatar_moeda(
+            despesa["valor"]
+        )
+
+        despesa["data_formatada"] = (
+            despesa["data_despesa"].strftime("%d/%m/%Y")
+        )
+
+        despesa["forma_label"] = formas.get(
+            despesa["forma_pagamento"],
+            despesa["forma_pagamento"]
+        )
+
+
+    if request.args.get("salvo") == "1":
+
+        mensagem = "Despesa não essencial cadastrada com sucesso!"
+
+
+    return render_template(
+        "gastos_nao_essenciais.html",
+        categorias=categorias,
+        despesas=despesas,
+        hoje=date.today().isoformat(),
+        mensagem=mensagem,
+        erro=erro
+    )
+
+
+# =====================================
+# INICIA O SERVIDOR
+# =====================================
+
+if __name__ == "__main__":
+
+    app.run(debug=True)

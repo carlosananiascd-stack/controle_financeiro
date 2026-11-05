@@ -1,0 +1,361 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+
+    <meta charset="UTF-8">
+
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Gastos Essenciais - Meu Financeiro</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='css/style.css') }}">
+
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <!-- MENU LATERAL -->
+
+    <aside class="sidebar">
+
+        <div class="brand">
+
+            <div class="brand-icon">MF</div>
+
+            <div>
+                <h2>Meu Financeiro</h2>
+                <span>CONTROLE PESSOAL</span>
+            </div>
+
+        </div>
+
+        <p class="menu-title">MENU PRINCIPAL</p>
+
+        <nav class="menu">
+
+            <a href="/" class="menu-item">
+                <span>▦</span> Visão geral
+            </a>
+
+            <a href="/receitas" class="menu-item">
+                <span>↗</span> Salário e receitas
+            </a>
+
+            <a href="/gastos-essenciais" class="menu-item active">
+                <span>⌂</span> Gastos essenciais
+            </a>
+
+            <a href="/gastos-nao-essenciais" class="menu-item">
+                <span>◇</span> Gastos não essenciais
+            </a>
+
+            <div class="menu-item">
+                <span>▣</span> Cartões de crédito
+            </div>
+
+            <div class="menu-item">
+                <span>▤</span> Relatórios
+            </div>
+
+        </nav>
+
+        <div class="sidebar-bottom">
+
+            <strong>Controle financeiro</strong>
+
+            <p>Organize seu dinheiro e acompanhe sua evolução.</p>
+
+        </div>
+
+    </aside>
+
+
+    <!-- CONTEUDO PRINCIPAL -->
+
+    <main class="main-content">
+
+        <header class="topbar">
+
+            <div>
+
+                <span class="eyebrow">CONTROLE DE DESPESAS</span>
+
+                <h1>Gastos essenciais</h1>
+
+                <p>Registre e acompanhe seus compromissos financeiros.</p>
+
+            </div>
+
+            <a href="/" class="month-label">
+                ← Voltar ao painel
+            </a>
+
+        </header>
+
+
+        <!-- MENSAGENS -->
+
+        {% if mensagem %}
+
+            <div class="alert success-alert">
+                {{ mensagem }}
+            </div>
+
+        {% endif %}
+
+        {% if erro %}
+
+            <div class="alert error-alert">
+                {{ erro }}
+            </div>
+
+        {% endif %}
+
+
+        <!-- FORMULARIO DE DESPESAS -->
+
+        <section class="panel form-panel">
+
+            <div class="panel-header">
+
+                <h3>Adicionar gasto essencial</h3>
+
+                <p>Informe os dados da sua despesa.</p>
+
+            </div>
+
+
+            <form method="POST" class="income-form">
+
+                <div class="form-grid">
+
+                    <div class="form-field">
+
+                        <label for="descricao">Descrição</label>
+
+                        <input
+                            type="text"
+                            id="descricao"
+                            name="descricao"
+                            maxlength="150"
+                            placeholder="Ex.: Conta de energia"
+                            required
+                        >
+
+                    </div>
+
+
+                    <div class="form-field">
+
+                        <label for="categoria_id">Categoria</label>
+
+                        <select
+                            id="categoria_id"
+                            name="categoria_id"
+                            required
+                        >
+
+                            <option value="">Selecione uma categoria</option>
+
+                            {% for categoria in categorias %}
+
+                                <option value="{{ categoria.id }}">
+                                    {{ categoria.nome }}
+                                </option>
+
+                            {% endfor %}
+
+                        </select>
+
+                    </div>
+
+
+                    <div class="form-field">
+
+                        <label for="valor">Valor (R$)</label>
+
+                        <input
+                            type="text"
+                            id="valor"
+                            name="valor"
+                            inputmode="decimal"
+                            placeholder="Ex.: 250,00"
+                            required
+                        >
+
+                    </div>
+
+
+                    <div class="form-field">
+
+                        <label for="data_despesa">Data da despesa</label>
+
+                        <input
+                            type="date"
+                            id="data_despesa"
+                            name="data_despesa"
+                            value="{{ hoje }}"
+                            required
+                        >
+
+                    </div>
+
+
+                    <div class="form-field">
+
+                        <label for="forma_pagamento">
+                            Forma de pagamento
+                        </label>
+
+                        <select
+                            id="forma_pagamento"
+                            name="forma_pagamento"
+                            required
+                        >
+
+                            <option value="">Selecione</option>
+
+                            <option value="PIX">PIX</option>
+
+                            <option value="DEBITO">Cartão de débito</option>
+
+                            <option value="DINHEIRO">Dinheiro</option>
+
+                            <option value="TRANSFERENCIA">
+                                Transferência
+                            </option>
+
+                            <option value="BOLETO">Boleto</option>
+
+                            <option value="OUTRO">Outro</option>
+
+                        </select>
+
+                    </div>
+
+
+                    <div class="form-field full-width">
+
+                        <label for="observacoes">Observações</label>
+
+                        <textarea
+                            id="observacoes"
+                            name="observacoes"
+                            rows="3"
+                            placeholder="Informações adicionais (opcional)"
+                        ></textarea>
+
+                    </div>
+
+                </div>
+
+
+                <button type="submit" class="primary-button">
+
+                    + Salvar despesa
+
+                </button>
+
+            </form>
+
+        </section>
+
+
+        <!-- HISTORICO DE DESPESAS -->
+
+        <section class="panel">
+
+            <div class="panel-header">
+
+                <h3>Histórico de gastos essenciais</h3>
+
+                <p>Últimas 50 despesas cadastradas.</p>
+
+            </div>
+
+
+            {% if despesas %}
+
+                <div class="table-wrap">
+
+                    <table class="data-table">
+
+                        <thead>
+
+                            <tr>
+
+                                <th>Descrição</th>
+
+                                <th>Categoria</th>
+
+                                <th>Data</th>
+
+                                <th>Pagamento</th>
+
+                                <th>Valor</th>
+
+                            </tr>
+
+                        </thead>
+
+                        <tbody>
+
+                            {% for despesa in despesas %}
+
+                                <tr>
+
+                                    <td>{{ despesa.descricao }}</td>
+
+                                    <td>
+                                        <span class="type-badge">
+                                            {{ despesa.categoria }}
+                                        </span>
+                                    </td>
+
+                                    <td>{{ despesa.data_formatada }}</td>
+
+                                    <td>{{ despesa.forma_label }}</td>
+
+                                    <td class="money-value">
+                                        {{ despesa.valor_formatado }}
+                                    </td>
+
+                                </tr>
+
+                            {% endfor %}
+
+                        </tbody>
+
+                    </table>
+
+                </div>
+
+            {% else %}
+
+                <div class="empty-state">
+
+                    <div class="empty-icon">▤</div>
+
+                    <strong>Nenhum gasto essencial cadastrado</strong>
+
+                    <p>Suas despesas aparecerão aqui.</p>
+
+                </div>
+
+            {% endif %}
+
+        </section>
+
+
+    </main>
+
+</div>
+
+</body>
+
+</html>

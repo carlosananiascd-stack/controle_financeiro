@@ -1,0 +1,317 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+
+    <meta charset="UTF-8">
+
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Salário e receitas - Meu Financeiro</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='css/style.css') }}">
+
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <!-- MENU LATERAL -->
+
+    <aside class="sidebar">
+
+        <div class="brand">
+
+            <div class="brand-icon">MF</div>
+
+            <div>
+                <h2>Meu Financeiro</h2>
+                <span>CONTROLE PESSOAL</span>
+            </div>
+
+        </div>
+
+        <p class="menu-title">MENU PRINCIPAL</p>
+
+        <nav class="menu">
+
+             <a href="/" class="menu-item">
+                 <span>▦</span> Visão geral
+             </a>
+
+             <a href="/receitas" class="menu-item active">
+                 <span>↗</span> Salário e receitas
+             </a>
+
+             <a href="/gastos-essenciais" class="menu-item">
+                  <span>⌂</span> Gastos essenciais
+             </a>
+
+             <a href="/gastos-nao-essenciais" class="menu-item">
+                  <span>◇</span> Gastos não essenciais
+             </a>
+
+             <div class="menu-item">
+                  <span>▣</span> Cartões de crédito
+             </div>
+
+             <div class="menu-item">
+                <span>▤</span> Relatórios
+             </div>
+
+        </nav>
+
+        <div class="sidebar-bottom">
+
+            <strong>Controle financeiro</strong>
+
+            <p>Organize seu dinheiro e acompanhe sua evolução.</p>
+
+        </div>
+
+    </aside>
+
+
+    <!-- CONTEUDO PRINCIPAL -->
+
+    <main class="main-content">
+
+        <header class="topbar">
+
+            <div>
+
+                <span class="eyebrow">GESTÃO DE RECEITAS</span>
+
+                <h1>Salário e receitas</h1>
+
+                <p>Registre seus recebimentos e acompanhe seus ganhos.</p>
+
+            </div>
+
+            <a href="/" class="month-label">
+                ← Voltar ao painel
+            </a>
+
+        </header>
+
+
+        <!-- MENSAGENS -->
+
+        {% if mensagem %}
+
+            <div class="alert success-alert">
+                {{ mensagem }}
+            </div>
+
+        {% endif %}
+
+        {% if erro %}
+
+            <div class="alert error-alert">
+                {{ erro }}
+            </div>
+
+        {% endif %}
+
+
+        <!-- FORMULARIO -->
+
+        <section class="panel form-panel">
+
+            <div class="panel-header">
+
+                <h3>Adicionar nova receita</h3>
+
+                <p>Preencha as informações do recebimento.</p>
+
+            </div>
+
+
+            <form method="POST" class="income-form">
+
+                <div class="form-grid">
+
+                    <div class="form-field">
+
+                        <label for="descricao">Descrição</label>
+
+                        <input
+                            type="text"
+                            id="descricao"
+                            name="descricao"
+                            maxlength="150"
+                            placeholder="Ex.: Salário de novembro"
+                            required
+                        >
+
+                    </div>
+
+
+                    <div class="form-field">
+
+                        <label for="tipo">Tipo de receita</label>
+
+                        <select id="tipo" name="tipo" required>
+
+                            <option value="">Selecione</option>
+
+                            <option value="SALARIO">Salário</option>
+
+                            <option value="RENDA_EXTRA">Renda extra</option>
+
+                            <option value="OUTRA">Outra receita</option>
+
+                        </select>
+
+                    </div>
+
+
+                    <div class="form-field">
+
+                        <label for="valor">Valor recebido (R$)</label>
+
+                        <input
+                            type="text"
+                            id="valor"
+                            name="valor"
+                            inputmode="decimal"
+                            placeholder="Ex.: 4.300,00"
+                            required
+                        >
+
+                    </div>
+
+
+                    <div class="form-field">
+
+                        <label for="data_recebimento">Data de recebimento</label>
+
+                        <input
+                            type="date"
+                            id="data_recebimento"
+                            name="data_recebimento"
+                            value="{{ hoje }}"
+                            required
+                        >
+
+                    </div>
+
+
+                    <div class="form-field full-width">
+
+                        <label for="observacoes">Observações</label>
+
+                        <textarea
+                            id="observacoes"
+                            name="observacoes"
+                            rows="3"
+                            placeholder="Informações adicionais (opcional)"
+                        ></textarea>
+
+                    </div>
+
+                </div>
+
+
+                <button type="submit" class="primary-button">
+
+                    + Salvar receita
+
+                </button>
+
+            </form>
+
+        </section>
+
+
+        <!-- HISTORICO DE RECEITAS -->
+
+        <section class="panel">
+
+            <div class="panel-header">
+
+                <h3>Histórico de recebimentos</h3>
+
+                <p>Últimas receitas cadastradas.</p>
+
+            </div>
+
+
+            {% if receitas %}
+
+                <div class="table-wrap">
+
+                    <table class="data-table">
+
+                        <thead>
+
+                            <tr>
+
+                                <th>Descrição</th>
+
+                                <th>Tipo</th>
+
+                                <th>Data</th>
+
+                                <th>Valor</th>
+
+                            </tr>
+
+                        </thead>
+
+                        <tbody>
+
+                            {% for receita in receitas %}
+
+                                <tr>
+
+                                    <td>{{ receita.descricao }}</td>
+
+                                    <td>
+                                        <span class="type-badge">
+                                            {{ receita.tipo_label }}
+                                        </span>
+                                    </td>
+
+                                    <td>{{ receita.data_formatada }}</td>
+
+                                    <td class="money-value">
+                                        {{ receita.valor_formatado }}
+                                    </td>
+
+                                </tr>
+
+                            {% endfor %}
+
+                        </tbody>
+
+                    </table>
+
+                </div>
+
+            {% else %}
+
+                <div class="empty-state">
+
+                    <div class="empty-icon">▤</div>
+
+                    <strong>Nenhuma receita cadastrada</strong>
+
+                    <p>Seus recebimentos aparecerão aqui.</p>
+
+                </div>
+
+            {% endif %}
+
+        </section>
+
+    </main>
+
+</div>
+
+</body>
+
+</html>

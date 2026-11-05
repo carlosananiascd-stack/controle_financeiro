@@ -1,0 +1,274 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Meu Financeiro</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+
+<body>
+
+    <div class="app-shell">
+
+        <!-- MENU LATERAL -->
+        <aside class="sidebar">
+
+            <div class="brand">
+                <div class="brand-icon">MF</div>
+
+                <div>
+                    <h2>Meu Financeiro</h2>
+                    <span>CONTROLE PESSOAL</span>
+                </div>
+            </div>
+
+            <p class="menu-title">MENU PRINCIPAL</p>
+
+            <nav class="menu">
+
+                <a href="/" class="menu-item active">
+                    <span>▦</span> Visão geral
+                </a>
+
+                <a href="/receitas" class="menu-item">
+                     <span>↗</span> Salário e receitas
+                </a>
+
+                <a href="/gastos-essenciais" class="menu-item">
+                    <span>⌂</span> Gastos essenciais
+                </a>
+
+                <a href="/gastos-nao-essenciais" class="menu-item">
+                    <span>◇</span> Gastos não essenciais
+                </a>
+
+                <div class="menu-item">
+                    <span>▣</span> Cartões de crédito
+                </div>
+
+                <div class="menu-item">
+                    <span>▤</span> Relatórios
+                </div>
+
+            </nav>
+
+            <div class="sidebar-bottom">
+                <strong>Controle financeiro</strong>
+                <p>Organize seu dinheiro e acompanhe sua evolução.</p>
+            </div>
+
+        </aside>
+
+
+        <!-- CONTEÚDO PRINCIPAL -->
+        <main class="main-content">
+
+            <header class="topbar">
+
+                <div>
+                    <span class="eyebrow">SEU DINHEIRO SOB CONTROLE</span>
+
+                    <h1>Visão geral</h1>
+
+                    <p>Acompanhe sua situação financeira mensal.</p>
+                </div>
+
+                <div class="month-label">
+                    ◷ {{ mes_atual }}
+                </div>
+
+            </header>
+
+
+            <!-- INDICADORES FINANCEIROS -->
+            <section class="cards">
+
+                <div class="card">
+                    <div class="card-top">
+                        <span>Receitas totais</span>
+                        <span class="card-icon green">↗</span>
+                    </div>
+
+                    <h2>{{ receitas_total }}</h2>
+
+                    <small>Salário e rendas adicionais</small>
+                </div>
+
+
+                <div class="card">
+                    <div class="card-top">
+                        <span>Despesas totais</span>
+                        <span class="card-icon red">↘</span>
+                    </div>
+
+                    <h2>{{ despesas_total }}</h2>
+
+                    <small>Todos os gastos registrados</small>
+                </div>
+
+
+                <div class="card">
+                    <div class="card-top">
+                        <span>Resultado do mês</span>
+                        <span class="card-icon blue">R$</span>
+                    </div>
+
+                    <h2>{{ resultado_mes }}</h2>
+
+                    <small>Receitas menos despesas do mês</small>
+                </div>
+
+            </section>
+
+
+            <!-- RESUMO FINANCEIRO -->
+            <section class="content-grid">
+
+                <div class="panel">
+
+                    <div class="panel-header">
+                        <div>
+                            <h3>Despesas por categoria</h3>
+                            <p>Distribuição dos seus gastos.</p>
+                        </div>
+                    </div>
+
+                    <div class="chart-empty">
+
+                        <div class="donut"
+                            style="background: {{ grafico_despesas }};">
+                            <div class="donut-center">
+                                <h2>{{ despesas_total }}</h2>
+                                <span>Total gasto</span>
+                            </div>
+                        </div>
+
+                        <div class="legend">
+
+                            <div>
+                                <span class="dot green-dot"></span>
+                                Essenciais
+                                <strong>{{ essenciais_total }}</strong>
+                            </div>
+
+                            <div>
+                                <span class="dot orange-dot"></span>
+                                Não essenciais
+                                <strong>{{ nao_essenciais_total }}</strong>
+                            </div>
+
+                        </div>
+
+                    </div>
+
+                </div>
+
+
+                <div class="panel">
+
+                    <div class="panel-header">
+                        <div>
+                            <h3>Resumo do mês</h3>
+                            <p>Seus compromissos financeiros.</p>
+                        </div>
+                    </div>
+
+                    <div class="summary-item">
+                        <div>
+                            <span class="summary-dot green-dot"></span>
+                            Gastos essenciais
+                        </div>
+                        <strong>{{ essenciais_total }}</strong>
+                    </div>
+
+                    <div class="summary-item">
+                        <div>
+                            <span class="summary-dot orange-dot"></span>
+                            Gastos não essenciais
+                        </div>
+                        <strong>{{ nao_essenciais_total }}</strong>
+                    </div>
+
+                    <div class="summary-item">
+                        <div>
+                            <span class="summary-dot blue-dot"></span>
+                            Parcelas no cartão
+                        </div>
+                        <strong>{{ compras_cartao_total }}</strong>
+                    </div>
+
+                </div>
+
+            </section>
+
+
+            <!-- MOVIMENTAÇÕES -->
+            <section class="panel transactions">
+
+                <div class="panel-header">
+                    <div>
+                        <h3>Últimas movimentações</h3>
+                        <p>Acompanhe seus lançamentos financeiros.</p>
+                    </div>
+                </div>
+
+                {% if movimentacoes %}
+
+    <div class="transaction-list">
+
+        {% for movimentacao in movimentacoes %}
+
+            <div class="transaction-item">
+
+                <div class="transaction-info">
+                    <strong>{{ movimentacao.descricao }}</strong>
+
+                    <span>
+                        {{ movimentacao.categoria }}
+                        ·
+                        {{ movimentacao.data_formatada }}
+                    </span>
+                </div>
+
+                <div class="transaction-value {{ 'income' if movimentacao.tipo_movimentacao == 'RECEITA' else 'expense' }}">
+                    {{ movimentacao.sinal }}
+                    {{ movimentacao.valor_formatado }}
+                </div>
+
+            </div>
+
+        {% endfor %}
+
+    </div>
+
+{% else %}
+
+    <div class="empty-state">
+        <div class="empty-icon">▤</div>
+
+        <strong>Nenhuma movimentação cadastrada</strong>
+
+        <p>Suas receitas e despesas aparecerão aqui.</p>
+    </div>
+
+{% endif %}
+
+            </section>
+
+
+            <footer>
+                Meu Financeiro · Sistema pessoal de gestão financeira
+            </footer>
+
+        </main>
+
+    </div>
+
+</body>
+</html>
