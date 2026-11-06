@@ -1058,6 +1058,181 @@ def gerenciar_gastos_nao_essenciais():
 
 
 # =====================================
+# CADASTRO E CONSULTA DE CARTÕES
+# =====================================
+
+@app.route("/cartoes", methods=["GET", "POST"])
+def gerenciar_cartoes():
+
+    mensagem = None
+    erro = None
+
+    # Processa o formulário quando enviado
+    if request.method == "POST":
+
+        nome = request.form.get("nome", "").strip()
+        bandeira = request.form.get("bandeira", "")
+        ultimos_quatro = request.form.get("ultimos_quatro", "").strip()
+        limite_texto = request.form.get("limite", "")
+        dia_fechamento_texto = request.form.get("dia_fechamento", "")
+        dia_vencimento_texto = request.form.get("dia_vencimento", "")
+
+        conexao = None
+        cursor = None
+
+        try:
+
+            # Valida o nome
+            if not nome:
+                raise ValueError("Informe o nome do cartão.")
+
+            # Valida a bandeira
+            bandeiras_validas = [
+                "Visa",
+                "Mastercard",
+                "Elo",
+                "American Express",
+                "Hipercard",
+                "Outra"
+            ]
+
+            if bandeira not in bandeiras_validas:
+                raise ValueError("Selecione uma bandeira válida.")
+
+            # Valida os últimos quatro dígitos
+            if len(ultimos_quatro) != 4 or not ultimos_quatro.isdigit():
+                raise ValueError("Informe exatamente quatro números.")
+
+            # Converte e valida o limite
+            limite = converter_valor(limite_texto)
+
+            if limite <= 0:
+                raise ValueError("O limite precisa ser maior que zero.")
+
+            # Converte os dias
+            try:
+                dia_fechamento = int(dia_fechamento_texto)
+                dia_vencimento = int(dia_vencimento_texto)
+            except ValueError:
+                raise ValueError("Informe os dias de fechamento e vencimento.")
+
+            # Valida os dias
+            if not 1 <= dia_fechamento <= 31:
+                raise ValueError("O fechamento deve ser entre 1 e 31.")
+
+            if not 1 <= dia_vencimento <= 31:
+                raise ValueError("O vencimento deve ser entre 1 e 31.")
+
+            # Conecta ao banco de dados
+            conexao = conectar()
+            cursor = conexao.cursor()
+
+            # Salva o cartão no MySQL
+            cursor.execute("""
+                INSERT INTO cartoes (
+                    nome,
+                    bandeira,
+                    ultimos_quatro,
+                    limite,
+                    dia_fechamento,
+                    dia_vencimento,
+                    ativo
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, TRUE)
+            """, (
+                nome,
+                bandeira,
+                ultimos_quatro,
+                limite,
+                dia_fechamento,
+                dia_vencimento
+            ))
+
+            conexao.commit()
+
+            return redirect(
+                url_for("gerenciar_cartoes", salvo="1")
+            )
+
+        except (InvalidOperation, ValueError) as erro_validacao:
+
+            erro = str(erro_validacao)
+
+        except Error as erro_banco:
+
+            print("Erro ao cadastrar cartão:", erro_banco)
+
+            if conexao is not None and conexao.is_connected():
+                conexao.rollback()
+
+            erro = "Não foi possível cadastrar o cartão."
+
+        finally:
+
+            if cursor is not None:
+                cursor.close()
+
+            if conexao is not None and conexao.is_connected():
+                conexao.close()
+
+    # Consulta os cartões cadastrados
+    conexao = None
+    cursor = None
+    cartoes = []
+
+    try:
+
+        conexao = conectar()
+        cursor = conexao.cursor(dictionary=True)
+
+        cursor.execute("""
+            SELECT
+                id,
+                nome,
+                bandeira,
+                ultimos_quatro,
+                limite,
+                dia_fechamento,
+                dia_vencimento,
+                ativo
+            FROM cartoes
+            ORDER BY ativo DESC, nome ASC
+        """)
+
+        cartoes = cursor.fetchall()
+
+    except Error as erro_banco:
+
+        print("Erro ao consultar cartões:", erro_banco)
+
+        erro = erro or "Não foi possível consultar os cartões."
+
+    finally:
+
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None and conexao.is_connected():
+            conexao.close()
+
+    # Formata os limites para exibição
+    for cartao in cartoes:
+        cartao["limite_formatado"] = formatar_moeda(
+            cartao["limite"]
+        )
+
+    if request.args.get("salvo") == "1":
+        mensagem = "Cartão cadastrado com sucesso!"
+
+    return render_template(
+        "cartoes.html",
+        cartoes=cartoes,
+        mensagem=mensagem,
+        erro=erro
+    )
+
+
+# =====================================
 # INICIA O SERVIDOR
 # =====================================
 

@@ -1,0 +1,306 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+
+    <meta charset="UTF-8">
+
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Cartões de Crédito - Meu Financeiro</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='css/style.css') }}">
+
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <!-- MENU LATERAL -->
+
+    <aside class="sidebar">
+
+        <div class="brand">
+
+            <div class="brand-icon">MF</div>
+
+            <div>
+                <h2>Meu Financeiro</h2>
+                <span>CONTROLE PESSOAL</span>
+            </div>
+
+        </div>
+
+        <p class="menu-title">MENU PRINCIPAL</p>
+
+        <nav class="menu">
+
+            <a href="/" class="menu-item">
+                <span>▦</span> Visão geral
+            </a>
+
+            <a href="/receitas" class="menu-item">
+                <span>↗</span> Salário e receitas
+            </a>
+
+            <a href="/gastos-essenciais" class="menu-item active">
+                <span>⌂</span> Gastos essenciais
+            </a>
+
+            <a href="/gastos-nao-essenciais" class="menu-item">
+                <span>◇</span> Gastos não essenciais
+            </a>
+
+            <a href="/cartoes" class="menu-item active">
+                              <span>▣</span> Cartões de crédito
+            </a>
+
+            <div class="menu-item">
+                <span>▤</span> Relatórios
+            </div>
+
+        </nav>
+
+        <div class="sidebar-bottom">
+
+            <strong>Controle financeiro</strong>
+
+            <p>Organize seu dinheiro e acompanhe sua evolução.</p>
+
+        </div>
+
+    </aside>
+
+
+    <!-- CONTEUDO PRINCIPAL -->
+
+    <main class="main-content">
+
+        <header class="topbar">
+
+            <div>
+
+                <span class="eyebrow">CONTROLE DE CARTÕES</span>
+
+                <h1>Cartões de crédito</h1>
+
+                <p>Cadastre seus cartões e acompanhe limites e vencimentos.</p>
+
+            </div>
+
+            <a href="/" class="month-label">
+                ← Voltar ao painel
+            </a>
+
+        </header>
+
+
+        <!-- MENSAGENS -->
+
+        {% if mensagem %}
+
+            <div class="alert success-alert">
+                {{ mensagem }}
+            </div>
+
+        {% endif %}
+
+        {% if erro %}
+
+            <div class="alert error-alert">
+                {{ erro }}
+            </div>
+
+        {% endif %}
+
+
+        <!-- FORMULÁRIO DE CARTÕES -->
+
+<section class="panel form-panel">
+
+    <div class="panel-header">
+        <h3>Adicionar cartão de crédito</h3>
+        <p>Informe os dados do seu cartão.</p>
+    </div>
+
+    <form method="POST" class="income-form">
+
+        <div class="form-grid">
+
+            <div class="form-field">
+                <label for="nome">Nome do cartão</label>
+                <input
+                    type="text"
+                    id="nome"
+                    name="nome"
+                    maxlength="100"
+                    placeholder="Ex.: Nubank"
+                    required
+                >
+            </div>
+
+            <div class="form-field">
+                <label for="bandeira">Bandeira</label>
+                <select id="bandeira" name="bandeira" required>
+                    <option value="">Selecione</option>
+                    <option value="Visa">Visa</option>
+                    <option value="Mastercard">Mastercard</option>
+                    <option value="Elo">Elo</option>
+                    <option value="American Express">American Express</option>
+                    <option value="Hipercard">Hipercard</option>
+                    <option value="Outra">Outra</option>
+                </select>
+            </div>
+
+            <div class="form-field">
+                <label for="ultimos_quatro">Últimos quatro dígitos</label>
+                <input
+                    type="text"
+                    id="ultimos_quatro"
+                    name="ultimos_quatro"
+                    maxlength="4"
+                    minlength="4"
+                    pattern="[0-9]{4}"
+                    inputmode="numeric"
+                    placeholder="Ex.: 1234"
+                    required
+                >
+            </div>
+
+            <div class="form-field">
+                <label for="limite">Limite do cartão (R$)</label>
+                <input
+                    type="text"
+                    id="limite"
+                    name="limite"
+                    inputmode="decimal"
+                    placeholder="Ex.: 5.000,00"
+                    required
+                >
+            </div>
+
+            <div class="form-field">
+                <label for="dia_fechamento">Dia de fechamento</label>
+                <input
+                    type="number"
+                    id="dia_fechamento"
+                    name="dia_fechamento"
+                    min="1"
+                    max="31"
+                    placeholder="Ex.: 10"
+                    required
+                >
+            </div>
+
+            <div class="form-field">
+                <label for="dia_vencimento">Dia de vencimento</label>
+                <input
+                    type="number"
+                    id="dia_vencimento"
+                    name="dia_vencimento"
+                    min="1"
+                    max="31"
+                    placeholder="Ex.: 17"
+                    required
+                >
+            </div>
+
+        </div>
+
+        <button type="submit" class="primary-button">
+            + Salvar cartão
+        </button>
+
+    </form>
+
+</section>
+
+
+       <!-- LISTA DE CARTÕES -->
+
+<section class="panel">
+
+    <div class="panel-header">
+        <h3>Meus cartões</h3>
+        <p>Cartões de crédito cadastrados no sistema.</p>
+    </div>
+
+    {% if cartoes %}
+
+        <div class="table-wrap">
+
+            <table class="data-table">
+
+                <thead>
+                    <tr>
+                        <th>Cartão</th>
+                        <th>Bandeira</th>
+                        <th>Final</th>
+                        <th>Limite</th>
+                        <th>Fechamento</th>
+                        <th>Vencimento</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+
+                    {% for cartao in cartoes %}
+
+                        <tr>
+                            <td>{{ cartao.nome }}</td>
+
+                            <td>{{ cartao.bandeira }}</td>
+
+                            <td>•••• {{ cartao.ultimos_quatro }}</td>
+
+                            <td class="money-value">
+                                {{ cartao.limite_formatado }}
+                            </td>
+
+                            <td>Dia {{ cartao.dia_fechamento }}</td>
+
+                            <td>Dia {{ cartao.dia_vencimento }}</td>
+
+                            <td>
+                                <span class="type-badge">
+                                    {{ 'Ativo' if cartao.ativo else 'Inativo' }}
+                                </span>
+                            </td>
+                        </tr>
+
+                    {% endfor %}
+
+                </tbody>
+
+            </table>
+
+        </div>
+
+    {% else %}
+
+        <div class="empty-state">
+
+            <div class="empty-icon">▣</div>
+
+            <strong>Nenhum cartão cadastrado</strong>
+
+            <p>Seus cartões aparecerão aqui após o cadastro.</p>
+
+        </div>
+
+    {% endif %}
+
+</section>
+
+
+    </main>
+
+</div>
+
+</body>
+
+</html>
