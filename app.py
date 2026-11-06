@@ -1231,6 +1231,394 @@ def gerenciar_cartoes():
         erro=erro
     )
 
+# =====================================
+# RELATÓRIOS FINANCEIROS
+# =====================================
+
+@app.route("/relatorios")
+def relatorios():
+
+    # Identifica o mês e o ano selecionados
+    hoje = date.today()
+
+    mes_selecionado = request.args.get(
+        "mes",
+        default=hoje.month,
+        type=int
+    )
+
+    ano_selecionado = request.args.get(
+        "ano",
+        default=hoje.year,
+        type=int
+    )
+
+    # Valida os filtros recebidos
+    if mes_selecionado < 1 or mes_selecionado > 12:
+        mes_selecionado = hoje.month
+
+    if ano_selecionado < 2000 or ano_selecionado > 2100:
+        ano_selecionado = hoje.year
+
+    # Define o início e o fim do período
+    inicio_mes = date(ano_selecionado, mes_selecionado, 1)
+
+    if mes_selecionado == 12:
+        proximo_mes = date(ano_selecionado + 1, 1, 1)
+    else:
+        proximo_mes = date(
+            ano_selecionado,
+            mes_selecionado + 1,
+            1
+        )
+
+    # Lista de meses para o filtro
+    meses = [
+        (1, "Janeiro"),
+        (2, "Fevereiro"),
+        (3, "Março"),
+        (4, "Abril"),
+        (5, "Maio"),
+        (6, "Junho"),
+        (7, "Julho"),
+        (8, "Agosto"),
+        (9, "Setembro"),
+        (10, "Outubro"),
+        (11, "Novembro"),
+        (12, "Dezembro")
+    ]
+
+    # Lista de anos disponíveis
+    anos = list(range(hoje.year - 5, hoje.year + 2))
+
+    if ano_selecionado not in anos:
+        anos.append(ano_selecionado)
+        anos.sort()
+
+    # Valores iniciais
+    receitas_total = Decimal("0.00")
+    essenciais = Decimal("0.00")
+    nao_essenciais = Decimal("0.00")
+    compras_cartao = Decimal("0.00")
+
+    despesas_por_categoria = []
+    movimentacoes = []
+    erro = None
+
+    conexao = None
+    cursor = None
+
+    try:
+
+        # Conecta ao banco de dados
+        conexao = conectar()
+        cursor = conexao.cursor(dictionary=True)
+
+        # =====================================
+        # CONSULTA AS RECEITAS
+        # =====================================
+
+        cursor.execute("""
+            SELECT COALESCE(SUM(valor), 0) AS total
+            FROM receitas
+            WHERE data_recebimento >= %s
+            AND data_recebimento < %s
+        """, (inicio_mes, proximo_mes))
+
+        receitas_total = (
+            cursor.fetchone()["total"] or Decimal("0.00")
+        )
+
+        # =====================================
+        # CONSULTA AS DESPESAS POR CATEGORIA
+        # =====================================
+
+        cursor.execute("""
+            SELECT
+                c.id AS categoria_id,
+                c.nome AS categoria,
+                c.tipo,
+                SUM(m.valor) AS total
+
+            FROM (
+
+                SELECT
+                    d.categoria_id,
+                    d.valor
+
+                FROM despesas d
+
+                WHERE d.data_despesa >= %s
+                AND d.data_despesa < %s
+
+                UNION ALL
+
+                SELECT
+                    cc.categoria_id,
+                    pc.valor
+
+                FROM parcelas_cartao pc
+
+                INNER JOIN faturas f
+                    ON f.id = pc.fatura_id
+
+                INNER JOIN compras_cartao cc
+                    ON cc.id = pc.compra_id
+
+                WHERE f.mes_referencia >= %s
+                AND f.mes_referencia < %s
+
+            ) AS m
+
+            INNER JOIN categorias c
+                ON c.id = m.categoria_id
+
+            GROUP BY c.id, c.nome, c.tipo
+
+            ORDER BY total DESC
+
+        """, (
+            inicio_mes,
+            proximo_mes,
+            inicio_mes,
+            proximo_mes
+        ))
+
+        despesas_por_categoria = cursor.fetchall()
+
+        # Calcula os totais de cada tipo de despesa
+        for categoria in despesas_por_categoria:
+
+            total = categoria["total"] or Decimal("0.00")
+
+            categoria["tipo_label"] = (
+                "Essencial"
+                if categoria["tipo"] == "ESSENCIAL"
+                else "Não essencial"
+            )
+
+            categoria["total_formatado"] = formatar_moeda(total)
+
+            if categoria["tipo"] == "ESSENCIAL":
+                essenciais += total
+
+            elif categoria["tipo"] == "NAO_ESSENCIAL":
+                nao_essenciais += total
+
+        # =====================================
+        # CONSULTA AS PARCELAS DOS CARTÕES
+        # =====================================
+
+        cursor.execute("""
+            SELECT COALESCE(SUM(pc.valor), 0) AS total
+
+            FROM parcelas_cartao pc
+
+            INNER JOIN faturas f
+                ON f.id = pc.fatura_id
+
+            WHERE f.mes_referencia >= %s
+            AND f.mes_referencia < %s
+
+        """, (inicio_mes, proximo_mes))
+
+        compras_cartao = (
+            cursor.fetchone()["total"] or Decimal("0.00")
+        )
+
+        # =====================================
+        # CALCULA OS RESULTADOS
+        # =====================================
+
+        despesas_total = essenciais + nao_essenciais
+
+        resultado_mes = receitas_total - despesas_total
+
+        # =====================================
+        # CALCULA O GRÁFICO
+        # =====================================
+
+        if despesas_total > 0:
+
+            essenciais_graus = float(
+                (essenciais / despesas_total) * Decimal("360")
+            )
+
+            grafico_despesas = (
+                f"conic-gradient("
+                f"#16A36A 0deg {essenciais_graus}deg, "
+                f"#E9A23B {essenciais_graus}deg 360deg)"
+            )
+
+        else:
+
+            grafico_despesas = (
+                "conic-gradient(#E8EDF3 0deg 360deg)"
+            )
+
+        # =====================================
+        # CONSULTA AS MOVIMENTAÇÕES DO PERÍODO
+        # =====================================
+
+        cursor.execute("""
+            SELECT
+                tipo_movimentacao,
+                descricao,
+                valor,
+                data_movimentacao,
+                categoria,
+                ordem_id
+
+            FROM (
+
+                SELECT
+                    'RECEITA' AS tipo_movimentacao,
+                    r.descricao,
+                    r.valor,
+                    r.data_recebimento AS data_movimentacao,
+                    'Receita' AS categoria,
+                    r.id AS ordem_id
+
+                FROM receitas r
+
+                WHERE r.data_recebimento >= %s
+                AND r.data_recebimento < %s
+
+                UNION ALL
+
+                SELECT
+                    'DESPESA' AS tipo_movimentacao,
+                    d.descricao,
+                    d.valor,
+                    d.data_despesa AS data_movimentacao,
+                    c.nome AS categoria,
+                    d.id AS ordem_id
+
+                FROM despesas d
+
+                INNER JOIN categorias c
+                    ON c.id = d.categoria_id
+
+                WHERE d.data_despesa >= %s
+                AND d.data_despesa < %s
+
+                UNION ALL
+
+                SELECT
+                    'DESPESA' AS tipo_movimentacao,
+
+                    CONCAT(
+                        cc.descricao,
+                        ' - parcela ',
+                        pc.numero_parcela,
+                        '/',
+                        cc.numero_parcelas
+                    ) AS descricao,
+
+                    pc.valor,
+                    f.mes_referencia AS data_movimentacao,
+                    c.nome AS categoria,
+                    pc.id AS ordem_id
+
+                FROM parcelas_cartao pc
+
+                INNER JOIN faturas f
+                    ON f.id = pc.fatura_id
+
+                INNER JOIN compras_cartao cc
+                    ON cc.id = pc.compra_id
+
+                INNER JOIN categorias c
+                    ON c.id = cc.categoria_id
+
+                WHERE f.mes_referencia >= %s
+                AND f.mes_referencia < %s
+
+            ) AS movimentacoes
+
+            ORDER BY data_movimentacao DESC, ordem_id DESC
+
+        """, (
+            inicio_mes,
+            proximo_mes,
+            inicio_mes,
+            proximo_mes,
+            inicio_mes,
+            proximo_mes
+        ))
+
+        movimentacoes = cursor.fetchall()
+
+        # =====================================
+        # FORMATA AS MOVIMENTAÇÕES
+        # =====================================
+
+        for movimentacao in movimentacoes:
+
+            movimentacao["valor_formatado"] = formatar_moeda(
+                movimentacao["valor"]
+            )
+
+            movimentacao["data_formatada"] = (
+                movimentacao["data_movimentacao"].strftime("%d/%m/%Y")
+            )
+
+            if movimentacao["tipo_movimentacao"] == "RECEITA":
+
+                movimentacao["tipo_label"] = "Receita"
+                movimentacao["sinal"] = "+"
+
+            else:
+
+                movimentacao["tipo_label"] = "Despesa"
+                movimentacao["sinal"] = "-"
+
+    except Error as erro_banco:
+
+        print("Erro ao gerar relatório:", erro_banco)
+
+        erro = "Não foi possível carregar os dados do relatório."
+
+    finally:
+
+        # Fecha o cursor e a conexão
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None and conexao.is_connected():
+            conexao.close()
+
+    # =====================================
+    # ENVIA OS DADOS PARA O HTML
+    # =====================================
+
+    despesas_total = essenciais + nao_essenciais
+    resultado_mes = receitas_total - despesas_total
+
+    return render_template(
+        "relatorios.html",
+
+        meses=meses,
+        anos=anos,
+
+        mes_selecionado=mes_selecionado,
+        ano_selecionado=ano_selecionado,
+
+        receitas_total=formatar_moeda(receitas_total),
+        despesas_total=formatar_moeda(despesas_total),
+        resultado_mes=formatar_moeda(resultado_mes),
+
+        essenciais_total=formatar_moeda(essenciais),
+        nao_essenciais_total=formatar_moeda(nao_essenciais),
+        compras_cartao_total=formatar_moeda(compras_cartao),
+
+        grafico_despesas=grafico_despesas,
+
+        despesas_por_categoria=despesas_por_categoria,
+        movimentacoes=movimentacoes,
+
+        erro=erro
+    )
 
 # =====================================
 # INICIA O SERVIDOR
