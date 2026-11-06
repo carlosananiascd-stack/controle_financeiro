@@ -640,7 +640,7 @@ def gerenciar_gastos_essenciais():
                 SELECT id
                 FROM categorias
                 WHERE id = %s
-                AND tipo = 'NAO_ESSENCIAL'
+                AND tipo = 'ESSENCIAL'
                 AND ativa = TRUE
             """, (categoria_id,))
 
@@ -721,7 +721,7 @@ def gerenciar_gastos_essenciais():
         cursor.execute("""
             SELECT id, nome
             FROM categorias
-            WHERE tipo = 'NAO_ESSENCIAL'
+            WHERE tipo = 'ESSENCIAL'
             AND ativa = TRUE
             ORDER BY nome
         """)
@@ -745,7 +745,7 @@ def gerenciar_gastos_essenciais():
             INNER JOIN categorias c
                 ON c.id = d.categoria_id
 
-            WHERE c.tipo = 'NAO_ESSENCIAL'
+            WHERE c.tipo = 'ESSENCIAL'
 
             ORDER BY d.data_despesa DESC, d.id DESC
 
