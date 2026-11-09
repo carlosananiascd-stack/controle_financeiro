@@ -14,10 +14,11 @@ from database import conectar
 
 from datetime import date
 
-from decimal import Decimal, InvalidOperation
+import calendar
+
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from mysql.connector import Error
-
 
 
 # Cria a aplicação Flask
@@ -101,6 +102,80 @@ def converter_valor(valor_texto):
 
     return valor.quantize(Decimal("0.01"))
 
+# =====================================
+# CALCULAR AS DATAS DAS FATURAS
+# =====================================
+
+def calcular_datas_fatura(
+    data_compra,
+    dia_fechamento,
+    dia_vencimento,
+    numero_parcela
+):
+    # Define em qual mês será o primeiro fechamento
+    if data_compra.day <= dia_fechamento:
+        deslocamento = 0
+    else:
+        deslocamento = 1
+
+    # Avança um mês para cada parcela seguinte
+    indice_mes = (
+        data_compra.year * 12
+        + data_compra.month - 1
+        + deslocamento
+        + numero_parcela - 1
+    )
+
+    ano_fechamento = indice_mes // 12
+    mes_fechamento = indice_mes % 12 + 1
+
+    # Ajusta o dia de fechamento ao último dia do mês
+    ultimo_dia = calendar.monthrange(
+        ano_fechamento,
+        mes_fechamento
+    )[1]
+
+    data_fechamento = date(
+        ano_fechamento,
+        mes_fechamento,
+        min(dia_fechamento, ultimo_dia)
+    )
+
+    # Calcula o vencimento inicialmente no mesmo mês
+    ultimo_dia = calendar.monthrange(
+        ano_fechamento,
+        mes_fechamento
+    )[1]
+
+    vencimento = date(
+        ano_fechamento,
+        mes_fechamento,
+        min(dia_vencimento, ultimo_dia)
+    )
+
+    # Se o vencimento não for posterior ao fechamento,
+    # transfere o vencimento para o mês seguinte
+    if vencimento <= data_fechamento:
+        indice_vencimento = indice_mes + 1
+
+        ano_vencimento = indice_vencimento // 12
+        mes_vencimento = indice_vencimento % 12 + 1
+
+        ultimo_dia = calendar.monthrange(
+            ano_vencimento,
+            mes_vencimento
+        )[1]
+
+        vencimento = date(
+            ano_vencimento,
+            mes_vencimento,
+            min(dia_vencimento, ultimo_dia)
+        )
+
+    # A referência da fatura será o mês do vencimento
+    mes_referencia = vencimento.replace(day=1)
+
+    return data_fechamento, vencimento, mes_referencia
 
 # =====================================
 # PÁGINA INICIAL
@@ -1175,10 +1250,13 @@ def gerenciar_cartoes():
             if conexao is not None and conexao.is_connected():
                 conexao.close()
 
-    # Consulta os cartões cadastrados
+        # Consulta os cartões cadastrados
     conexao = None
     cursor = None
     cartoes = []
+    categorias = []
+    compras = []
+    faturas = []
 
     try:
 
@@ -1200,6 +1278,95 @@ def gerenciar_cartoes():
         """)
 
         cartoes = cursor.fetchall()
+        
+                # Consulta as últimas compras realizadas nos cartões
+        cursor.execute("""
+            SELECT
+                cc.id,
+                cc.descricao,
+                cc.valor_total,
+                cc.data_compra,
+                cc.numero_parcelas,
+                c.nome AS cartao_nome,
+                c.bandeira,
+                c.ultimos_quatro,
+                cat.nome AS categoria_nome,
+                cat.tipo AS categoria_tipo
+
+            FROM compras_cartao cc
+
+            INNER JOIN cartoes c
+                ON c.id = cc.cartao_id
+
+            INNER JOIN categorias cat
+                ON cat.id = cc.categoria_id
+
+            ORDER BY cc.data_compra DESC, cc.id DESC
+
+            LIMIT 50
+        """)
+
+        compras = cursor.fetchall()
+        
+                        # Consulta as faturas, parcelas e pagamentos
+        cursor.execute("""
+            SELECT
+                f.id,
+                c.nome AS cartao_nome,
+                c.bandeira,
+                c.ultimos_quatro,
+                f.mes_referencia,
+                f.data_fechamento,
+                f.data_vencimento,
+
+                COALESCE(parcelas.total_fatura, 0)
+                    AS total_fatura,
+
+                COALESCE(pagamentos.total_pago, 0)
+                    AS total_pago
+
+            FROM faturas f
+
+            INNER JOIN cartoes c
+                ON c.id = f.cartao_id
+
+            LEFT JOIN (
+                SELECT
+                    fatura_id,
+                    SUM(valor) AS total_fatura
+                FROM parcelas_cartao
+                GROUP BY fatura_id
+            ) parcelas
+                ON parcelas.fatura_id = f.id
+
+            LEFT JOIN (
+                SELECT
+                    fatura_id,
+                    SUM(valor) AS total_pago
+                FROM pagamentos_fatura
+                GROUP BY fatura_id
+            ) pagamentos
+                ON pagamentos.fatura_id = f.id
+
+            ORDER BY
+                f.data_vencimento ASC,
+                c.nome ASC
+
+            LIMIT 36
+        """)
+
+        faturas = cursor.fetchall()
+
+        # Consulta as categorias disponíveis para compras
+        cursor.execute("""
+            SELECT id, nome, tipo
+            FROM categorias
+            WHERE ativa = TRUE
+            AND tipo IN ('ESSENCIAL', 'NAO_ESSENCIAL')
+            ORDER BY tipo, nome
+        """)
+
+        categorias = cursor.fetchall()
 
     except Error as erro_banco:
 
@@ -1215,21 +1382,545 @@ def gerenciar_cartoes():
         if conexao is not None and conexao.is_connected():
             conexao.close()
 
-    # Formata os limites para exibição
+       # Formata os limites para exibição
     for cartao in cartoes:
         cartao["limite_formatado"] = formatar_moeda(
             cartao["limite"]
         )
+        
+            # Formata as informações das compras
+    for compra in compras:
 
-    if request.args.get("salvo") == "1":
+        compra["valor_formatado"] = formatar_moeda(
+            compra["valor_total"]
+        )
+
+        compra["data_formatada"] = (
+            compra["data_compra"].strftime("%d/%m/%Y")
+        )
+
+        if compra["numero_parcelas"] > 1:
+            compra["parcelamento_label"] = (
+                f'{compra["numero_parcelas"]} parcelas'
+            )
+        else:
+            compra["parcelamento_label"] = "À vista"
+
+        compra["categoria_tipo_label"] = (
+            "Essencial"
+            if compra["categoria_tipo"] == "ESSENCIAL"
+            else "Não essencial"
+        )
+        
+               # Formata as informações das faturas
+    nomes_meses = [
+        "Janeiro", "Fevereiro", "Março",
+        "Abril", "Maio", "Junho",
+        "Julho", "Agosto", "Setembro",
+        "Outubro", "Novembro", "Dezembro"
+    ]
+
+    hoje = date.today()
+
+    for fatura in faturas:
+
+        total_fatura = (
+            fatura["total_fatura"] or Decimal("0.00")
+        )
+
+        total_pago = (
+            fatura["total_pago"] or Decimal("0.00")
+        )
+
+        saldo_restante = total_fatura - total_pago
+
+        if saldo_restante < 0:
+            saldo_restante = Decimal("0.00")
+            
+                    # Calcula o percentual já pago
+        if total_fatura > 0:
+            percentual_pago = (
+                total_pago / total_fatura
+            ) * Decimal("100")
+
+            percentual_pago = min(
+                percentual_pago,
+                Decimal("100")
+            )
+        else:
+            percentual_pago = Decimal("0.0")
+
+        fatura["percentual_pago"] = float(
+            percentual_pago.quantize(Decimal("0.1"))
+        )
+            
+
+        # Formata os valores
+        fatura["total_formatado"] = formatar_moeda(
+            total_fatura
+        )
+
+        fatura["total_pago_formatado"] = formatar_moeda(
+            total_pago
+        )
+
+        fatura["saldo_formatado"] = formatar_moeda(
+            saldo_restante
+        )
+
+        # Formata o mês
+        fatura["mes_formatado"] = (
+            f'{nomes_meses[fatura["mes_referencia"].month - 1]} '
+            f'de {fatura["mes_referencia"].year}'
+        )
+
+        # Formata as datas
+        fatura["fechamento_formatado"] = (
+            fatura["data_fechamento"].strftime("%d/%m/%Y")
+        )
+
+        fatura["vencimento_formatado"] = (
+            fatura["data_vencimento"].strftime("%d/%m/%Y")
+        )
+
+        # Identifica a situação da fatura
+        if total_fatura > 0 and saldo_restante == 0:
+            fatura["status"] = "QUITADA"
+            fatura["status_classe"] = "paid"
+
+        elif fatura["data_vencimento"] < hoje and saldo_restante > 0:
+            fatura["status"] = "VENCIDA"
+            fatura["status_classe"] = "overdue"
+
+        elif total_pago > 0:
+            fatura["status"] = "PARCIAL"
+            fatura["status_classe"] = "partial"
+
+        else:
+            fatura["status"] = "EM ABERTO"
+            fatura["status_classe"] = "open"
+
+        # Separa os cartões ativos para o formulário de compras
+    cartoes_ativos = [
+        cartao for cartao in cartoes
+        if cartao["ativo"]
+    ]
+
+        # Mensagens da página
+    if request.args.get("pagamento_salvo") == "1":
+        mensagem = "Pagamento registrado com sucesso!"
+
+    elif request.args.get("erro_pagamento"):
+        erro = erro or request.args.get("erro_pagamento")
+
+    elif request.args.get("compra_salva") == "1":
+        mensagem = "Compra cadastrada e parcelas distribuídas nas faturas!"
+
+    elif request.args.get("erro_compra"):
+        erro = erro or request.args.get("erro_compra")
+
+    elif request.args.get("salvo") == "1":
         mensagem = "Cartão cadastrado com sucesso!"
 
+    # Retorna a página de cartões
     return render_template(
         "cartoes.html",
         cartoes=cartoes,
+        cartoes_ativos=cartoes_ativos,
+        categorias=categorias,
+        compras=compras,
+        faturas=faturas,
+        hoje=date.today().isoformat(),
         mensagem=mensagem,
         erro=erro
     )
+
+# =====================================
+# CADASTRO DE COMPRAS NO CARTÃO
+# =====================================
+
+@app.route("/compras-cartao", methods=["POST"])
+def registrar_compra_cartao():
+
+    conexao = None
+    cursor = None
+
+    try:
+        # Recebe os dados do formulário
+        cartao_id_texto = request.form.get("cartao_id", "")
+        categoria_id_texto = request.form.get("categoria_id", "")
+        descricao = request.form.get("descricao", "").strip()
+        valor_texto = request.form.get("valor_total", "")
+        data_texto = request.form.get("data_compra", "")
+        parcelas_texto = request.form.get("numero_parcelas", "")
+        observacoes = request.form.get("observacoes", "").strip()
+
+        # Valida a descrição
+        if not descricao:
+            raise ValueError("Informe a descrição da compra.")
+
+        # Converte os identificadores e o número de parcelas
+        try:
+            cartao_id = int(cartao_id_texto)
+            categoria_id = int(categoria_id_texto)
+            numero_parcelas = int(parcelas_texto)
+        except ValueError:
+            raise ValueError(
+                "Selecione o cartão, a categoria e o número de parcelas."
+            )
+
+        # Valida a quantidade de parcelas
+        if not 1 <= numero_parcelas <= 48:
+            raise ValueError("A compra deve ter entre 1 e 48 parcelas.")
+
+        # Converte e valida o valor total
+        valor_total = converter_valor(valor_texto)
+
+        if valor_total <= 0:
+            raise ValueError("O valor da compra precisa ser maior que zero.")
+
+        # Garante que cada parcela tenha pelo menos um centavo
+        if valor_total < Decimal("0.01") * numero_parcelas:
+            raise ValueError(
+                "O valor total não permite dividir a compra "
+                "em parcelas de pelo menos R$ 0,01."
+            )
+
+        # Converte a data da compra
+        try:
+            data_compra = date.fromisoformat(data_texto)
+        except ValueError:
+            raise ValueError("Informe uma data de compra válida.")
+
+        # Conecta ao MySQL
+        conexao = conectar()
+        cursor = conexao.cursor(dictionary=True)
+
+        # Verifica se o cartão existe e está ativo
+        cursor.execute("""
+            SELECT dia_fechamento, dia_vencimento
+            FROM cartoes
+            WHERE id = %s
+            AND ativo = TRUE
+        """, (cartao_id,))
+
+        cartao = cursor.fetchone()
+
+        if cartao is None:
+            raise ValueError("Selecione um cartão ativo válido.")
+
+        # Verifica se a categoria existe e está ativa
+        cursor.execute("""
+            SELECT id
+            FROM categorias
+            WHERE id = %s
+            AND ativa = TRUE
+            AND tipo IN ('ESSENCIAL', 'NAO_ESSENCIAL')
+        """, (categoria_id,))
+
+        categoria = cursor.fetchone()
+
+        if categoria is None:
+            raise ValueError("Selecione uma categoria válida.")
+
+        # Registra a compra
+        cursor.execute("""
+            INSERT INTO compras_cartao (
+                cartao_id,
+                categoria_id,
+                descricao,
+                valor_total,
+                data_compra,
+                numero_parcelas,
+                observacoes
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+        """, (
+            cartao_id,
+            categoria_id,
+            descricao,
+            valor_total,
+            data_compra,
+            numero_parcelas,
+            observacoes or None
+        ))
+
+        compra_id = cursor.lastrowid
+
+        # Calcula o valor das parcelas
+        valor_parcela = (
+            valor_total / Decimal(numero_parcelas)
+        ).quantize(
+            Decimal("0.01"),
+            rounding=ROUND_HALF_UP
+        )
+
+        # Cria e distribui as parcelas nas faturas
+        for numero in range(1, numero_parcelas + 1):
+
+            data_fechamento, data_vencimento, mes_referencia = (
+                calcular_datas_fatura(
+                    data_compra,
+                    cartao["dia_fechamento"],
+                    cartao["dia_vencimento"],
+                    numero
+                )
+            )
+
+            # Procura uma fatura existente para aquele cartão e mês
+            cursor.execute("""
+                SELECT id
+                FROM faturas
+                WHERE cartao_id = %s
+                AND mes_referencia = %s
+                LIMIT 1
+            """, (cartao_id, mes_referencia))
+
+            fatura = cursor.fetchone()
+
+            # Cria a fatura caso ainda não exista
+            if fatura is None:
+
+                cursor.execute("""
+                    INSERT INTO faturas (
+                        cartao_id,
+                        mes_referencia,
+                        data_fechamento,
+                        data_vencimento
+                    )
+                    VALUES (%s, %s, %s, %s)
+                """, (
+                    cartao_id,
+                    mes_referencia,
+                    data_fechamento,
+                    data_vencimento
+                ))
+
+                fatura_id = cursor.lastrowid
+
+            else:
+                fatura_id = fatura["id"]
+
+            # Ajusta a última parcela para fechar o valor total
+            if numero == numero_parcelas:
+
+                valor_atual = (
+                    valor_total
+                    - valor_parcela * (numero_parcelas - 1)
+                )
+
+            else:
+                valor_atual = valor_parcela
+
+            # Registra a parcela na fatura
+            cursor.execute("""
+                INSERT INTO parcelas_cartao (
+                    compra_id,
+                    fatura_id,
+                    numero_parcela,
+                    valor
+                )
+                VALUES (%s, %s, %s, %s)
+            """, (
+                compra_id,
+                fatura_id,
+                numero,
+                valor_atual
+            ))
+
+        # Confirma todas as gravações
+        conexao.commit()
+
+        return redirect(
+            url_for("gerenciar_cartoes", compra_salva="1")
+        )
+
+    except (InvalidOperation, ValueError) as erro_validacao:
+
+        if conexao is not None and conexao.is_connected():
+            conexao.rollback()
+
+        return redirect(
+            url_for(
+                "gerenciar_cartoes",
+                erro_compra=str(erro_validacao)
+            )
+        )
+
+    except Error as erro_banco:
+
+        print("Erro ao registrar compra no cartão:", erro_banco)
+
+        if conexao is not None and conexao.is_connected():
+            conexao.rollback()
+
+        return redirect(
+            url_for(
+                "gerenciar_cartoes",
+                erro_compra="Não foi possível registrar a compra."
+            )
+        )
+
+    finally:
+
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None and conexao.is_connected():
+            conexao.close()
+
+
+# =====================================
+# REGISTRO DE PAGAMENTOS DAS FATURAS
+# =====================================
+
+@app.route("/pagamentos-fatura", methods=["POST"])
+def registrar_pagamento_fatura():
+
+    conexao = None
+    cursor = None
+
+    try:
+        # Recebe os dados do formulário
+        fatura_id_texto = request.form.get("fatura_id", "")
+        valor_texto = request.form.get("valor", "")
+        data_texto = request.form.get("data_pagamento", "")
+        forma_pagamento = request.form.get("forma_pagamento", "")
+        observacoes = request.form.get("observacoes", "").strip()
+
+        # Valida o identificador da fatura
+        try:
+            fatura_id = int(fatura_id_texto)
+        except ValueError:
+            raise ValueError("Selecione uma fatura válida.")
+
+        # Converte e valida o valor
+        valor = converter_valor(valor_texto)
+
+        if valor <= 0:
+            raise ValueError("O pagamento precisa ser maior que zero.")
+
+        # Valida a data do pagamento
+        try:
+            data_pagamento = date.fromisoformat(data_texto)
+        except ValueError:
+            raise ValueError("Informe uma data de pagamento válida.")
+
+        # Valida a forma de pagamento
+        formas_validas = [
+            "PIX",
+            "DEBITO",
+            "DINHEIRO",
+            "TRANSFERENCIA",
+            "BOLETO",
+            "OUTRO"
+        ]
+
+        if forma_pagamento not in formas_validas:
+            raise ValueError("Selecione uma forma de pagamento válida.")
+
+        # Conecta ao MySQL
+        conexao = conectar()
+        cursor = conexao.cursor(dictionary=True)
+
+        # Consulta o total da fatura e o total já pago
+        cursor.execute("""
+            SELECT
+                COALESCE((
+                    SELECT SUM(pc.valor)
+                    FROM parcelas_cartao pc
+                    WHERE pc.fatura_id = f.id
+                ), 0) AS total_fatura,
+
+                COALESCE((
+                    SELECT SUM(pf.valor)
+                    FROM pagamentos_fatura pf
+                    WHERE pf.fatura_id = f.id
+                ), 0) AS total_pago
+
+            FROM faturas f
+            WHERE f.id = %s
+        """, (fatura_id,))
+
+        fatura = cursor.fetchone()
+
+        if fatura is None:
+            raise ValueError("A fatura selecionada não foi encontrada.")
+
+        total_fatura = fatura["total_fatura"]
+        total_pago = fatura["total_pago"]
+
+        saldo_restante = total_fatura - total_pago
+
+        if saldo_restante <= 0:
+            raise ValueError("Esta fatura já está totalmente quitada.")
+
+        # Impede pagamentos acima do saldo
+        if valor > saldo_restante:
+            raise ValueError(
+                "O pagamento ultrapassa o saldo restante de "
+                + formatar_moeda(saldo_restante)
+            )
+
+        # Registra o pagamento no banco
+        cursor.execute("""
+            INSERT INTO pagamentos_fatura (
+                fatura_id,
+                valor,
+                data_pagamento,
+                forma_pagamento,
+                observacoes
+            )
+            VALUES (%s, %s, %s, %s, %s)
+        """, (
+            fatura_id,
+            valor,
+            data_pagamento,
+            forma_pagamento,
+            observacoes or None
+        ))
+
+        # Confirma a gravação
+        conexao.commit()
+
+        return redirect(
+            url_for("gerenciar_cartoes", pagamento_salvo="1")
+        )
+
+    except (InvalidOperation, ValueError) as erro_validacao:
+
+        if conexao is not None and conexao.is_connected():
+            conexao.rollback()
+
+        return redirect(
+            url_for(
+                "gerenciar_cartoes",
+                erro_pagamento=str(erro_validacao)
+            )
+        )
+
+    except Error as erro_banco:
+
+        print("Erro ao registrar pagamento:", erro_banco)
+
+        if conexao is not None and conexao.is_connected():
+            conexao.rollback()
+
+        return redirect(
+            url_for(
+                "gerenciar_cartoes",
+                erro_pagamento="Não foi possível registrar o pagamento."
+            )
+        )
+
+    finally:
+
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None and conexao.is_connected():
+            conexao.close()
+
 
 # =====================================
 # RELATÓRIOS FINANCEIROS

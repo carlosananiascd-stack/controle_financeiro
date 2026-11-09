@@ -219,6 +219,373 @@
 </section>
 
 
+
+<!-- FORMULÁRIO DE COMPRAS NO CARTÃO -->
+<section class="panel form-panel">
+
+    <div class="panel-header">
+        <div>
+            <h3>Registrar compra no cartão</h3>
+            <p>Cadastre compras e distribua automaticamente as parcelas nas faturas.</p>
+        </div>
+    </div>
+
+    {% if cartoes_ativos and categorias %}
+
+        <form
+            method="POST"
+            action="{{ url_for('registrar_compra_cartao') }}"
+            class="purchase-form"
+        >
+
+            <div class="purchase-field">
+                <label for="cartao_id">Cartão</label>
+                <select id="cartao_id" name="cartao_id" required>
+                    <option value="">Selecione um cartão</option>
+
+                    {% for cartao in cartoes_ativos %}
+                        <option value="{{ cartao.id }}">
+                            {{ cartao.nome }} - {{ cartao.bandeira }}
+                            (final {{ cartao.ultimos_quatro }})
+                        </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="purchase-field">
+                <label for="categoria_id">Categoria</label>
+                <select id="categoria_id" name="categoria_id" required>
+                    <option value="">Selecione uma categoria</option>
+
+                    {% for categoria in categorias %}
+                        <option value="{{ categoria.id }}">
+                            {{ categoria.nome }}
+                            - {{ "Essencial" if categoria.tipo == "ESSENCIAL" else "Não essencial" }}
+                        </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="purchase-field">
+                <label for="descricao">Descrição da compra</label>
+                <input
+                    type="text"
+                    id="descricao"
+                    name="descricao"
+                    placeholder="Ex.: Compra de supermercado"
+                    required
+                >
+            </div>
+
+            <div class="purchase-field">
+                <label for="valor_total">Valor total (R$)</label>
+                <input
+                    type="number"
+                    id="valor_total"
+                    name="valor_total"
+                    min="0.01"
+                    step="0.01"
+                    placeholder="0,00"
+                    required
+                >
+            </div>
+
+            <div class="purchase-field">
+                <label for="data_compra">Data da compra</label>
+                <input
+                    type="date"
+                    id="data_compra"
+                    name="data_compra"
+                    value="{{ hoje }}"
+                    required
+                >
+            </div>
+
+            <div class="purchase-field">
+                <label for="numero_parcelas">Número de parcelas</label>
+                <input
+                    type="number"
+                    id="numero_parcelas"
+                    name="numero_parcelas"
+                    min="1"
+                    max="48"
+                    value="1"
+                    required
+                >
+            </div>
+
+            <div class="purchase-field purchase-field-full">
+                <label for="observacoes">Observações (opcional)</label>
+                <textarea
+                    id="observacoes"
+                    name="observacoes"
+                    rows="3"
+                    placeholder="Informações adicionais sobre a compra"
+                ></textarea>
+            </div>
+
+            <button type="submit">
+                + Registrar compra
+            </button>
+
+        </form>
+
+    {% else %}
+
+        <p>
+            Para registrar compras, cadastre pelo menos um cartão ativo
+            e tenha categorias disponíveis.
+        </p>
+
+    {% endif %}
+
+</section>
+
+
+<!-- HISTÓRICO DE COMPRAS -->
+
+<section class="panel purchase-history-panel">
+
+    <div class="purchase-history-header">
+
+        <div>
+            <span class="purchase-history-eyebrow">
+                ACOMPANHAMENTO FINANCEIRO
+            </span>
+
+            <h3>Histórico de compras</h3>
+
+            <p>
+                Acompanhe suas compras, categorias e parcelamentos.
+            </p>
+        </div>
+
+        <div class="purchase-history-total">
+            {{ compras|length }} registro(s)
+        </div>
+
+    </div>
+
+    {% if compras %}
+
+        <div class="purchase-history-list">
+
+            {% for compra in compras %}
+
+                <article class="purchase-history-item">
+
+                    <div class="purchase-history-left">
+
+                        <div class="purchase-history-symbol">
+                            ↗
+                        </div>
+
+                        <div class="purchase-history-description">
+
+                            <h4>{{ compra.descricao }}</h4>
+
+                            <p>
+                                {{ compra.cartao_nome }}
+                                · {{ compra.bandeira }}
+                                · final {{ compra.ultimos_quatro }}
+                            </p>
+
+                        </div>
+
+                    </div>
+
+                    <div class="purchase-history-center">
+
+                        <span class="purchase-category-badge
+                            {{ 'essential' if compra.categoria_tipo == 'ESSENCIAL' else 'nonessential' }}">
+
+                            {{ compra.categoria_nome }}
+
+                        </span>
+
+                        <span class="purchase-history-kind">
+                            {{ compra.categoria_tipo_label }}
+                        </span>
+
+                    </div>
+
+                    <div class="purchase-history-right">
+
+                        <strong>
+                            {{ compra.valor_formatado }}
+                        </strong>
+
+                        <span>
+                            {{ compra.parcelamento_label }}
+                        </span>
+
+                        <small>
+                            {{ compra.data_formatada }}
+                        </small>
+
+                    </div>
+
+                </article>
+
+            {% endfor %}
+
+        </div>
+
+    {% else %}
+
+        <div class="purchase-history-empty">
+
+            <div class="purchase-history-empty-symbol">
+                +
+            </div>
+
+            <h4>Nenhuma compra registrada</h4>
+
+            <p>
+                Suas compras cadastradas aparecerão aqui,
+                organizadas por cartão e categoria.
+            </p>
+
+        </div>
+
+    {% endif %}
+
+</section>
+
+
+<!-- PAINEL DE FATURAS -->
+<section class="panel invoice-panel">
+
+    <div class="invoice-header">
+        <div>
+            <span class="invoice-eyebrow">
+                INTELIGÊNCIA FINANCEIRA
+            </span>
+
+            <h3>Faturas dos cartões</h3>
+
+            <p>
+                Acompanhe os valores e as datas de cada ciclo de faturamento.
+            </p>
+        </div>
+
+        <div class="invoice-counter">
+            {{ faturas|length }} fatura(s)
+        </div>
+    </div>
+
+    {% if faturas %}
+
+        <div class="invoice-list">
+
+            {% for fatura in faturas %}
+
+                <article class="invoice-card">
+
+                    <div class="invoice-card-top">
+
+                        <div class="invoice-card-identification">
+
+                            <div class="invoice-card-icon">
+                                $
+                            </div>
+
+                            <div>
+                                <span class="invoice-card-period">
+                                    {{ fatura.mes_formatado }}
+                                </span>
+
+                                <h4>{{ fatura.cartao_nome }}</h4>
+
+                                <p>
+                                    {{ fatura.bandeira }}
+                                    · final {{ fatura.ultimos_quatro }}
+                                </p>
+                            </div>
+
+                        </div>
+
+                        <div class="invoice-card-value">
+                            <span>Valor da fatura</span>
+
+                            <strong>{{ fatura.total_formatado }}</strong>
+
+                            <span class="invoice-status {{ fatura.status_classe }}">
+                                {{ fatura.status }}
+                            </span>
+                        </div>
+
+                    </div>
+
+                    <div class="invoice-card-dates">
+
+                        <div class="invoice-date-item">
+                            <span>Fechamento</span>
+                            <strong>{{ fatura.fechamento_formatado }}</strong>
+                        </div>
+
+                        <div class="invoice-date-divider"></div>
+
+                        <div class="invoice-date-item">
+                            <span>Vencimento</span>
+                            <strong>{{ fatura.vencimento_formatado }}</strong>
+                        </div>
+
+                    </div>
+                    
+                    <div class="invoice-payment-summary">
+
+    <div class="invoice-payment-values">
+
+        <div>
+            <span>Já pago</span>
+            <strong>{{ fatura.total_pago_formatado }}</strong>
+        </div>
+
+        <div class="invoice-payment-balance">
+            <span>Saldo restante</span>
+            <strong>{{ fatura.saldo_formatado }}</strong>
+        </div>
+
+    </div>
+
+    <div class="invoice-progress">
+        <div
+            class="invoice-progress-fill"
+            style="width: {{ fatura.percentual_pago }}%;"
+        ></div>
+    </div>
+
+    <span class="invoice-progress-label">
+        {{ fatura.percentual_pago }}% pago
+    </span>
+
+</div>
+
+                </article>
+
+            {% endfor %}
+
+        </div>
+
+    {% else %}
+
+        <div class="invoice-empty">
+            <div class="invoice-empty-icon">$</div>
+
+            <h4>Nenhuma fatura gerada</h4>
+
+            <p>
+                Quando você registrar compras no cartão,
+                as faturas correspondentes aparecerão aqui.
+            </p>
+        </div>
+
+    {% endif %}
+
+</section>
+
+
        <!-- LISTA DE CARTÕES -->
 
 <section class="panel">
