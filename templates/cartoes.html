@@ -562,6 +562,179 @@
 
 </div>
 
+{% if fatura.saldo_restante > 0 %}
+
+    <!-- ÁREA EXPANSÍVEL DE PAGAMENTO -->
+    <details class="invoice-payment-details">
+
+        <summary>
+            Registrar pagamento
+        </summary>
+
+        <!-- FORMULÁRIO ENVIADO AO FLASK -->
+        <form
+            method="POST"
+            action="{{ url_for('registrar_pagamento_fatura') }}"
+            class="invoice-payment-form"
+        >
+
+            <!-- Identifica a fatura que receberá o pagamento -->
+            <input
+                type="hidden"
+                name="fatura_id"
+                value="{{ fatura.id }}"
+            >
+
+            <!-- Valor do pagamento -->
+            <div class="invoice-payment-field">
+
+                <label for="valor_pagamento_{{ fatura.id }}">
+                    Valor do pagamento (R$)
+                </label>
+
+                <input
+                    type="number"
+                    id="valor_pagamento_{{ fatura.id }}"
+                    name="valor"
+                    min="0.01"
+                    max="{{ fatura.saldo_restante }}"
+                    step="0.01"
+                    value="{{ fatura.saldo_restante }}"
+                    required
+                >
+
+            </div>
+
+            <!-- Data do pagamento -->
+            <div class="invoice-payment-field">
+
+                <label for="data_pagamento_{{ fatura.id }}">
+                    Data do pagamento
+                </label>
+
+                <input
+                    type="date"
+                    id="data_pagamento_{{ fatura.id }}"
+                    name="data_pagamento"
+                    value="{{ hoje }}"
+                    required
+                >
+
+            </div>
+
+            <!-- Forma de pagamento -->
+            <div class="invoice-payment-field invoice-payment-full">
+
+                <label for="forma_pagamento_{{ fatura.id }}">
+                    Forma de pagamento
+                </label>
+
+                <select
+                    id="forma_pagamento_{{ fatura.id }}"
+                    name="forma_pagamento"
+                    required
+                >
+                    <option value="">Selecione</option>
+                    <option value="PIX">PIX</option>
+                    <option value="DEBITO">Débito</option>
+                    <option value="DINHEIRO">Dinheiro</option>
+                    <option value="TRANSFERENCIA">Transferência</option>
+                    <option value="BOLETO">Boleto</option>
+                    <option value="OUTRO">Outro</option>
+                </select>
+
+            </div>
+
+            <!-- Observações -->
+            <div class="invoice-payment-field invoice-payment-full">
+
+                <label for="observacoes_fatura_{{ fatura.id }}">
+                    Observações (opcional)
+                </label>
+
+                <textarea
+                    id="observacoes_fatura_{{ fatura.id }}"
+                    name="observacoes"
+                    rows="2"
+                    placeholder="Informações sobre o pagamento"
+                ></textarea>
+
+            </div>
+
+            <button
+                type="submit"
+                class="invoice-payment-submit"
+            >
+                Confirmar pagamento
+            </button>
+
+        </form>
+
+    </details>
+
+{% else %}
+
+    <div class="invoice-payment-complete">
+        Esta fatura não possui saldo pendente.
+    </div>
+
+{% endif %}
+
+
+{% if fatura.pagamentos %}
+
+    <!-- HISTÓRICO DOS PAGAMENTOS -->
+    <div class="invoice-payment-history">
+
+        <div class="invoice-payment-history-header">
+
+            <strong>Histórico de pagamentos</strong>
+
+            <span>
+                {{ fatura.pagamentos|length }} registro(s)
+            </span>
+
+        </div>
+
+        <div class="invoice-payment-history-list">
+
+            {% for pagamento in fatura.pagamentos %}
+
+                <div class="invoice-payment-history-item">
+
+                    <div class="invoice-payment-history-info">
+
+                        <strong>
+                            {{ pagamento.forma_label }}
+                        </strong>
+
+                        <span>
+                            {{ pagamento.data_formatada }}
+                        </span>
+
+                        {% if pagamento.observacoes %}
+                            <small>
+                                {{ pagamento.observacoes }}
+                            </small>
+                        {% endif %}
+
+                    </div>
+
+                    <strong class="invoice-payment-history-value">
+                        {{ pagamento.valor_formatado }}
+                    </strong>
+
+                </div>
+
+            {% endfor %}
+
+        </div>
+
+    </div>
+
+{% endif %}
+
+
                 </article>
 
             {% endfor %}

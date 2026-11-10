@@ -1291,3 +1291,228 @@ footer {
     font-size: 10px;
     text-align: right;
 }
+
+/* =====================================
+   FORMULÁRIO DE PAGAMENTO DAS FATURAS
+===================================== */
+
+.invoice-payment-details {
+    margin-top: 17px;
+    padding-top: 15px;
+    border-top: 1px solid #edf0f4;
+}
+
+/* Título clicável para abrir o formulário */
+.invoice-payment-details summary {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: fit-content;
+    color: #15945d;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+}
+
+/* Remove o marcador padrão do navegador */
+.invoice-payment-details summary::-webkit-details-marker {
+    display: none;
+}
+
+/* Símbolo de abrir */
+.invoice-payment-details summary::before {
+    content: "+";
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 23px;
+    height: 23px;
+    border-radius: 7px;
+    background: #eaf7f0;
+    font-size: 17px;
+}
+
+/* Símbolo quando estiver aberto */
+.invoice-payment-details[open] summary::before {
+    content: "−";
+}
+
+/* Organização dos campos */
+.invoice-payment-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    margin-top: 17px;
+}
+
+/* Cada campo do formulário */
+.invoice-payment-field {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    min-width: 0;
+}
+
+/* Textos dos campos */
+.invoice-payment-field label {
+    color: #526176;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+/* Campos de entrada */
+.invoice-payment-form input,
+.invoice-payment-form select,
+.invoice-payment-form textarea {
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 42px;
+    padding: 10px 12px;
+    border: 1px solid #d8e0eb;
+    border-radius: 8px;
+    background: #ffffff;
+    color: #263448;
+    font-family: inherit;
+    font-size: 12px;
+    outline: none;
+}
+
+/* Campo de observações */
+.invoice-payment-form textarea {
+    min-height: 70px;
+    resize: vertical;
+}
+
+/* Destaque ao selecionar um campo */
+.invoice-payment-form input:focus,
+.invoice-payment-form select:focus,
+.invoice-payment-form textarea:focus {
+    border-color: #15945d;
+    box-shadow: 0 0 0 3px rgba(21, 148, 93, 0.10);
+}
+
+/* Campos que ocupam toda a largura */
+.invoice-payment-full {
+    grid-column: 1 / -1;
+}
+
+/* Botão de confirmação */
+.invoice-payment-submit {
+    grid-column: 1 / -1;
+    justify-self: start;
+    padding: 11px 17px;
+    border: none;
+    border-radius: 8px;
+    background: #15945d;
+    color: #ffffff;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 650;
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+/* Efeito ao passar o mouse */
+.invoice-payment-submit:hover {
+    background: #117b4d;
+}
+
+/* Mensagem de fatura sem saldo */
+.invoice-payment-complete {
+    margin-top: 15px;
+    padding-top: 13px;
+    border-top: 1px solid #edf0f4;
+    color: #168553;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+/* Ajuste para celulares */
+@media (max-width: 550px) {
+
+    .invoice-payment-form {
+        grid-template-columns: 1fr;
+    }
+
+    .invoice-payment-full {
+        grid-column: auto;
+    }
+
+}
+
+
+/* =====================================
+   HISTÓRICO DE PAGAMENTOS
+===================================== */
+
+.invoice-payment-history {
+    margin-top: 17px;
+    padding-top: 15px;
+    border-top: 1px solid #edf0f4;
+}
+
+.invoice-payment-history-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.invoice-payment-history-header strong {
+    color: #263448;
+    font-size: 12px;
+}
+
+.invoice-payment-history-header span {
+    color: #8792a2;
+    font-size: 10px;
+}
+
+.invoice-payment-history-list {
+    display: flex;
+    flex-direction: column;
+}
+
+.invoice-payment-history-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 15px;
+    padding: 11px 0;
+    border-bottom: 1px solid #f0f2f5;
+}
+
+.invoice-payment-history-item:last-child {
+    border-bottom: none;
+}
+
+.invoice-payment-history-info {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.invoice-payment-history-info strong {
+    color: #38465a;
+    font-size: 11px;
+}
+
+.invoice-payment-history-info span {
+    color: #8792a2;
+    font-size: 10px;
+}
+
+.invoice-payment-history-info small {
+    color: #8792a2;
+    font-size: 10px;
+}
+
+.invoice-payment-history-value {
+    color: #15945d;
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+}

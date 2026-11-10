@@ -1257,6 +1257,7 @@ def gerenciar_cartoes():
     categorias = []
     compras = []
     faturas = []
+    pagamentos = []
 
     try:
 
@@ -1356,6 +1357,38 @@ def gerenciar_cartoes():
         """)
 
         faturas = cursor.fetchall()
+        
+                # Identifica os IDs das faturas consultadas
+        fatura_ids = [
+            fatura["id"] for fatura in faturas
+        ]
+
+        # Busca os pagamentos somente dessas faturas
+        if fatura_ids:
+
+            # Cria um marcador SQL para cada ID
+            marcadores = ", ".join(
+                ["%s"] * len(fatura_ids)
+            )
+
+            cursor.execute(f"""
+                SELECT
+                    id,
+                    fatura_id,
+                    valor,
+                    data_pagamento,
+                    forma_pagamento,
+                    observacoes
+
+                FROM pagamentos_fatura
+
+                WHERE fatura_id IN ({marcadores})
+
+                ORDER BY data_pagamento DESC, id DESC
+            """, tuple(fatura_ids))
+
+            pagamentos = cursor.fetchall()
+        
 
         # Consulta as categorias disponíveis para compras
         cursor.execute("""
@@ -1412,6 +1445,52 @@ def gerenciar_cartoes():
             else "Não essencial"
         )
         
+            # Organiza os pagamentos por fatura
+            
+    pagamentos_por_fatura = {
+        fatura["id"]: [] for fatura in faturas
+    }
+
+    # Traduz as formas de pagamento
+    formas_pagamento = {
+        "PIX": "PIX",
+        "DEBITO": "Débito",
+        "DINHEIRO": "Dinheiro",
+        "TRANSFERENCIA": "Transferência",
+        "BOLETO": "Boleto",
+        "OUTRO": "Outro"
+    }
+
+    # Prepara cada pagamento para exibição
+    for pagamento in pagamentos:
+
+        pagamento["valor_formatado"] = formatar_moeda(
+            pagamento["valor"]
+        )
+
+        pagamento["data_formatada"] = (
+            pagamento["data_pagamento"].strftime("%d/%m/%Y")
+        )
+
+        pagamento["forma_label"] = formas_pagamento.get(
+            pagamento["forma_pagamento"],
+            pagamento["forma_pagamento"]
+        )
+
+        # Associa o pagamento à sua fatura
+        if pagamento["fatura_id"] in pagamentos_por_fatura:
+
+            pagamentos_por_fatura[
+                pagamento["fatura_id"]
+            ].append(pagamento)
+
+    # Entrega a lista de pagamentos para cada fatura
+    for fatura in faturas:
+
+        fatura["pagamentos"] = pagamentos_por_fatura[
+            fatura["id"]
+        ]
+        
                # Formata as informações das faturas
     nomes_meses = [
         "Janeiro", "Fevereiro", "Março",
@@ -1436,6 +1515,8 @@ def gerenciar_cartoes():
 
         if saldo_restante < 0:
             saldo_restante = Decimal("0.00")
+            
+        fatura["saldo_restante"] = saldo_restante
             
                     # Calcula o percentual já pago
         if total_fatura > 0:
