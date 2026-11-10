@@ -1588,6 +1588,17 @@ def gerenciar_cartoes():
     ]
 
         # Mensagens da página
+        
+    if request.args.get("compra_excluida") == "1":
+        mensagem = "Compra excluída com sucesso!"
+
+    elif request.args.get("erro_exclusao"):
+        erro = erro or request.args.get("erro_exclusao")
+
+    elif request.args.get("pagamento_salvo") == "1":
+        mensagem = "Pagamento registrado com sucesso!"    
+        
+        
     if request.args.get("pagamento_salvo") == "1":
         mensagem = "Pagamento registrado com sucesso!"
 
@@ -2002,6 +2013,158 @@ def registrar_pagamento_fatura():
         if conexao is not None and conexao.is_connected():
             conexao.close()
 
+
+# =====================================
+# EXCLUIR COMPRA DO CARTÃO
+# =====================================
+
+@app.route("/compras-cartao/<int:compra_id>/excluir", methods=["POST"])
+def excluir_compra_cartao(compra_id):
+
+    conexao = None
+    cursor = None
+
+    try:
+
+        # Conecta ao MySQL
+        conexao = conectar()
+        cursor = conexao.cursor(dictionary=True)
+
+        # Verifica se a compra existe e bloqueia sua alteração durante a operação
+        cursor.execute("""
+            SELECT id, descricao
+            FROM compras_cartao
+            WHERE id = %s
+            FOR UPDATE
+        """, (compra_id,))
+
+        compra = cursor.fetchone()
+
+        if compra is None:
+            raise ValueError("A compra não foi encontrada.")
+
+        # Busca as faturas que possuem parcelas dessa compra
+        cursor.execute("""
+            SELECT DISTINCT fatura_id
+            FROM parcelas_cartao
+            WHERE compra_id = %s
+        """, (compra_id,))
+
+        faturas_relacionadas = cursor.fetchall()
+
+        fatura_ids = [
+            item["fatura_id"]
+            for item in faturas_relacionadas
+        ]
+
+        # Verifica se alguma fatura relacionada já recebeu pagamentos
+        if fatura_ids:
+
+            marcadores = ", ".join(
+                ["%s"] * len(fatura_ids)
+            )
+
+            # Bloqueia as faturas durante a operação
+            cursor.execute(f"""
+                SELECT id
+                FROM faturas
+                WHERE id IN ({marcadores})
+                FOR UPDATE
+            """, tuple(fatura_ids))
+
+            cursor.fetchall()
+
+            # Procura pagamentos nas faturas relacionadas
+            cursor.execute(f"""
+                SELECT id
+                FROM pagamentos_fatura
+                WHERE fatura_id IN ({marcadores})
+                LIMIT 1
+            """, tuple(fatura_ids))
+
+            pagamento = cursor.fetchone()
+
+            if pagamento is not None:
+                raise ValueError(
+                    "Esta compra não pode ser excluída porque "
+                    "uma das faturas relacionadas possui pagamentos. "
+                    "Isso preserva a integridade do histórico financeiro."
+                )
+
+        # Exclui todas as parcelas da compra
+        cursor.execute("""
+            DELETE FROM parcelas_cartao
+            WHERE compra_id = %s
+        """, (compra_id,))
+
+        # Exclui o cadastro original da compra
+        cursor.execute("""
+            DELETE FROM compras_cartao
+            WHERE id = %s
+        """, (compra_id,))
+
+        # Verifica quais faturas ficaram vazias
+        for fatura_id in fatura_ids:
+
+            cursor.execute("""
+                SELECT COUNT(*) AS quantidade
+                FROM parcelas_cartao
+                WHERE fatura_id = %s
+            """, (fatura_id,))
+
+            resultado = cursor.fetchone()
+
+            # Exclui somente faturas sem nenhuma parcela restante
+            if resultado["quantidade"] == 0:
+
+                cursor.execute("""
+                    DELETE FROM faturas
+                    WHERE id = %s
+                """, (fatura_id,))
+
+        # Confirma a operação no MySQL
+        conexao.commit()
+
+        return redirect(
+            url_for(
+                "gerenciar_cartoes",
+                compra_excluida="1"
+            )
+        )
+
+    except ValueError as erro_validacao:
+
+        if conexao is not None and conexao.is_connected():
+            conexao.rollback()
+
+        return redirect(
+            url_for(
+                "gerenciar_cartoes",
+                erro_exclusao=str(erro_validacao)
+            )
+        )
+
+    except Error as erro_banco:
+
+        print("Erro ao excluir compra:", erro_banco)
+
+        if conexao is not None and conexao.is_connected():
+            conexao.rollback()
+
+        return redirect(
+            url_for(
+                "gerenciar_cartoes",
+                erro_exclusao="Não foi possível excluir a compra."
+            )
+        )
+
+    finally:
+
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None and conexao.is_connected():
+            conexao.close()
 
 # =====================================
 # RELATÓRIOS FINANCEIROS

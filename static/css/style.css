@@ -1516,3 +1516,29 @@ footer {
     font-weight: 700;
     white-space: nowrap;
 }
+
+/* =====================================
+   BOTÃO DE EXCLUSÃO DE COMPRAS
+===================================== */
+
+.purchase-delete-form {
+    margin-top: 3px;
+}
+
+.purchase-delete-button {
+    padding: 7px 12px;
+    border: 1px solid #f0d5d5;
+    border-radius: 7px;
+    background: #fff7f7;
+    color: #b74444;
+    font-family: inherit;
+    font-size: 10px;
+    font-weight: 650;
+    cursor: pointer;
+    transition: background 0.2s, border-color 0.2s;
+}
+
+.purchase-delete-button:hover {
+    background: #fdeaea;
+    border-color: #e8bcbc;
+}

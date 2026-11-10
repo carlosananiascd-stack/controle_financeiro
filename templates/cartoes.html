@@ -425,6 +425,17 @@
 
                     </div>
 
+                    <form
+                        method="POST"
+                        action="{{ url_for('excluir_compra_cartao', compra_id=compra.id) }}"
+                        class="purchase-delete-form"
+                        onsubmit="return confirm('Tem certeza de que deseja excluir esta compra? As parcelas também serão removidas.');"
+                    >
+                        <button type="submit" class="purchase-delete-button">
+                            Excluir
+                        </button>
+                    </form>
+
                 </article>
 
             {% endfor %}
