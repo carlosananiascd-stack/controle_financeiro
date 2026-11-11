@@ -1542,3 +1542,269 @@ footer {
     background: #fdeaea;
     border-color: #e8bcbc;
 }
+
+/* =====================================
+   INDICADORES DOS LIMITES DOS CARTÕES
+===================================== */
+
+.limit-overview-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+}
+
+.limit-overview-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+}
+
+.limit-overview-eyebrow {
+    color: #16A36A;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+
+.limit-overview-header h3 {
+    margin: 7px 0;
+}
+
+.limit-overview-header p {
+    margin: 0;
+    color: #64748B;
+    font-size: 13px;
+}
+
+.limit-counter {
+    background: #F1F5F9;
+    color: #475569;
+    padding: 8px 12px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.limit-summary-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+}
+
+.limit-summary-card {
+    background: #F8FAFC;
+    border: 1px solid #E6EBF1;
+    border-radius: 14px;
+    padding: 18px;
+    min-width: 0;
+}
+
+.limit-summary-card span {
+    display: block;
+    color: #64748B;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.limit-summary-card strong {
+    display: block;
+    margin-top: 10px;
+    color: #1E293B;
+    font-size: 21px;
+    overflow-wrap: anywhere;
+}
+
+.limit-summary-card small {
+    display: block;
+    margin-top: 7px;
+    color: #94A3B8;
+    font-size: 11px;
+}
+
+.limit-cards-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.limit-card-item {
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 15px;
+    padding: 19px;
+    min-width: 0;
+}
+
+.limit-card-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+}
+
+.limit-card-identity h4 {
+    margin: 0;
+    color: #1E293B;
+    font-size: 16px;
+}
+
+.limit-card-identity p {
+    margin: 6px 0 0;
+    color: #64748B;
+    font-size: 12px;
+}
+
+.limit-status {
+    display: inline-flex;
+    padding: 6px 10px;
+    border-radius: 20px;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.limit-status.normal {
+    background: #E8F6EE;
+    color: #167347;
+}
+
+.limit-status.attention {
+    background: #FFF4DB;
+    color: #966300;
+}
+
+.limit-status.high {
+    background: #FFEDD5;
+    color: #C2410C;
+}
+
+.limit-status.critical,
+.limit-status.over-limit {
+    background: #FEE2E2;
+    color: #B91C1C;
+}
+
+.limit-card-values {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 23px;
+}
+
+.limit-card-value span {
+    display: block;
+    color: #64748B;
+    font-size: 11px;
+}
+
+.limit-card-value strong {
+    display: block;
+    margin-top: 6px;
+    color: #1E293B;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+
+.limit-card-usage {
+    margin-top: 22px;
+}
+
+.limit-card-usage-header {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 9px;
+    font-size: 12px;
+}
+
+.limit-card-usage-header span {
+    color: #64748B;
+}
+
+.limit-card-usage-header strong {
+    color: #334155;
+}
+
+.limit-progress-track {
+    height: 9px;
+    width: 100%;
+    overflow: hidden;
+    background: #E9EEF3;
+    border-radius: 20px;
+}
+
+.limit-progress-fill {
+    height: 100%;
+    border-radius: 20px;
+    transition: width 0.3s ease;
+}
+
+.limit-progress-fill.normal {
+    background: #16A36A;
+}
+
+.limit-progress-fill.attention {
+    background: #E9A23B;
+}
+
+.limit-progress-fill.high {
+    background: #EA580C;
+}
+
+.limit-progress-fill.critical,
+.limit-progress-fill.over-limit {
+    background: #DC2626;
+}
+
+.limit-empty {
+    padding: 25px;
+    text-align: center;
+    background: #F8FAFC;
+    border-radius: 12px;
+}
+
+.limit-empty strong {
+    color: #334155;
+}
+
+.limit-empty p,
+.limit-note {
+    color: #64748B;
+    font-size: 12px;
+}
+
+.limit-note {
+    margin: 0;
+    line-height: 1.5;
+}
+
+@media (max-width: 1000px) {
+
+    .limit-summary-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+}
+
+@media (max-width: 640px) {
+
+    .limit-overview-header {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .limit-summary-grid,
+    .limit-cards-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .limit-card-values {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .limit-card-item {
+        padding: 15px;
+    }
+
+}

@@ -116,6 +116,210 @@
 
         {% endif %}
 
+                <!-- INDICADORES DOS LIMITES DOS CARTÕES -->
+
+        <section class="panel limit-overview-panel">
+
+            <div class="limit-overview-header">
+
+                <div>
+                    <span class="limit-overview-eyebrow">
+                        VISÃO GERAL DE CRÉDITO
+                    </span>
+
+                    <h3>Uso dos limites</h3>
+
+                    <p>
+                        Acompanhe o comprometimento dos seus cartões.
+                    </p>
+                </div>
+
+                <span class="limit-counter">
+                    {{ cartoes|length }} cartão(ões)
+                </span>
+
+            </div>
+
+
+            <!-- RESUMO GERAL -->
+
+            <div class="limit-summary-grid">
+
+                <article class="limit-summary-card">
+
+                    <span>Limite total</span>
+
+                    <strong>{{ limite_total_cartoes }}</strong>
+
+                    <small>Soma dos limites cadastrados</small>
+
+                </article>
+
+
+                <article class="limit-summary-card">
+
+                    <span>Valor comprometido</span>
+
+                    <strong>{{ comprometido_total_cartoes }}</strong>
+
+                    <small>Parcelas pendentes de pagamento</small>
+
+                </article>
+
+
+                <article class="limit-summary-card">
+
+                    <span>Limite disponível estimado</span>
+
+                    <strong>{{ disponivel_total_cartoes }}</strong>
+
+                    <small>Valor ainda não comprometido</small>
+
+                </article>
+
+
+                <article class="limit-summary-card">
+
+                    <span>Utilização geral</span>
+
+                    <strong>
+                        {{ "%.1f"|format(percentual_total_cartoes) }}%
+                    </strong>
+
+                    <small>Percentual do limite comprometido</small>
+
+                    <div class="limit-progress-track">
+
+                        <div
+                            class="limit-progress-fill {{ 'critical' if percentual_total_cartoes >= 95 else 'high' if percentual_total_cartoes >= 85 else 'attention' if percentual_total_cartoes >= 70 else 'normal' }}"
+                            style="width: {{ [percentual_total_cartoes, 100]|min }}%;"
+                        ></div>
+
+                    </div>
+
+                </article>
+
+            </div>
+
+
+            <!-- INDICADORES INDIVIDUAIS -->
+
+            {% if cartoes %}
+
+                <div class="limit-cards-grid">
+
+                    {% for cartao in cartoes %}
+
+                        <article class="limit-card-item">
+
+                            <div class="limit-card-top">
+
+                                <div class="limit-card-identity">
+
+                                    <h4>{{ cartao.nome }}</h4>
+
+                                    <p>
+                                        {{ cartao.bandeira }}
+                                        · final {{ cartao.ultimos_quatro }}
+                                    </p>
+
+                                </div>
+
+                                <span class="limit-status {{ cartao.classe_limite }}">
+                                    {{ cartao.status_limite }}
+                                </span>
+
+                            </div>
+
+
+                            <div class="limit-card-values">
+
+                                <div class="limit-card-value">
+
+                                    <span>Limite</span>
+
+                                    <strong>
+                                        {{ cartao.limite_formatado }}
+                                    </strong>
+
+                                </div>
+
+
+                                <div class="limit-card-value">
+
+                                    <span>Comprometido</span>
+
+                                    <strong>
+                                        {{ cartao.comprometido_formatado }}
+                                    </strong>
+
+                                </div>
+
+
+                                <div class="limit-card-value">
+
+                                    <span>Disponível</span>
+
+                                    <strong>
+                                        {{ cartao.disponivel_formatado }}
+                                    </strong>
+
+                                </div>
+
+                            </div>
+
+
+                            <div class="limit-card-usage">
+
+                                <div class="limit-card-usage-header">
+
+                                    <span>Utilização do limite</span>
+
+                                    <strong>
+                                        {{ "%.1f"|format(cartao.percentual_utilizado) }}%
+                                    </strong>
+
+                                </div>
+
+
+                                <div class="limit-progress-track">
+
+                                    <div
+                                        class="limit-progress-fill {{ cartao.classe_limite }}"
+                                        style="width: {{ [cartao.percentual_utilizado, 100]|min }}%;"
+                                    ></div>
+
+                                </div>
+
+                            </div>
+
+                        </article>
+
+                    {% endfor %}
+
+                </div>
+
+            {% else %}
+
+                <div class="limit-empty">
+
+                    <strong>Nenhum cartão cadastrado.</strong>
+
+                    <p>
+                        Cadastre um cartão para acompanhar seu limite.
+                    </p>
+
+                </div>
+
+            {% endif %}
+
+
+            <p class="limit-note">
+                Os valores são estimativas calculadas com base nas parcelas
+                registradas e nos pagamentos informados no sistema.
+            </p>
+
+        </section>
 
         <!-- FORMULÁRIO DE CARTÕES -->
 

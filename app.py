@@ -1266,16 +1266,34 @@ def gerenciar_cartoes():
 
         cursor.execute("""
             SELECT
-                id,
-                nome,
-                bandeira,
-                ultimos_quatro,
-                limite,
-                dia_fechamento,
-                dia_vencimento,
-                ativo
-            FROM cartoes
-            ORDER BY ativo DESC, nome ASC
+                c.id,
+                c.nome,
+                c.bandeira,
+                c.ultimos_quatro,
+                c.limite,
+                c.dia_fechamento,
+                c.dia_vencimento,
+                c.ativo,
+
+                COALESCE((
+                    SELECT SUM(pc.valor)
+                    FROM parcelas_cartao pc
+                    INNER JOIN faturas f
+                        ON f.id = pc.fatura_id
+                    WHERE f.cartao_id = c.id
+                ), 0) AS total_parcelas,
+
+                COALESCE((
+                    SELECT SUM(pf.valor)
+                    FROM pagamentos_fatura pf
+                    INNER JOIN faturas f
+                        ON f.id = pf.fatura_id
+                    WHERE f.cartao_id = c.id
+                ), 0) AS total_pago
+
+            FROM cartoes c
+
+            ORDER BY c.ativo DESC, c.nome ASC
         """)
 
         cartoes = cursor.fetchall()
@@ -1420,6 +1438,117 @@ def gerenciar_cartoes():
         cartao["limite_formatado"] = formatar_moeda(
             cartao["limite"]
         )
+        
+            # =====================================
+    # CALCULA OS LIMITES DOS CARTÕES
+    # =====================================
+
+    limite_total_cartoes = Decimal("0.00")
+    comprometido_total_cartoes = Decimal("0.00")
+
+    for cartao in cartoes:
+
+        # Converte os valores para Decimal
+        limite = Decimal(str(cartao["limite"] or 0))
+
+        total_parcelas = Decimal(
+            str(cartao["total_parcelas"] or 0)
+        )
+
+        total_pago = Decimal(
+            str(cartao["total_pago"] or 0)
+        )
+
+        # Calcula o valor ainda comprometido
+        comprometido = total_parcelas - total_pago
+
+        if comprometido < 0:
+            comprometido = Decimal("0.00")
+
+        # Calcula o limite disponível
+        disponivel = limite - comprometido
+
+        # Calcula o percentual utilizado
+        if limite > 0:
+
+            percentual = (
+                comprometido / limite
+            ) * Decimal("100")
+
+            percentual = percentual.quantize(
+                Decimal("0.1"),
+                rounding=ROUND_HALF_UP
+            )
+
+        else:
+            percentual = Decimal("0.0")
+
+        # Classifica a utilização do limite
+        if percentual >= Decimal("100"):
+
+            if comprometido > limite:
+                status_limite = "Limite excedido"
+                classe_limite = "over-limit"
+            else:
+                status_limite = "Limite atingido"
+                classe_limite = "critical"
+
+        elif percentual >= Decimal("95"):
+            status_limite = "Crítico"
+            classe_limite = "critical"
+
+        elif percentual >= Decimal("85"):
+            status_limite = "Alto"
+            classe_limite = "high"
+
+        elif percentual >= Decimal("70"):
+            status_limite = "Atenção"
+            classe_limite = "attention"
+
+        else:
+            status_limite = "Normal"
+            classe_limite = "normal"
+
+        # Prepara os dados individuais do cartão
+        cartao["comprometido_formatado"] = formatar_moeda(
+            comprometido
+        )
+
+        cartao["disponivel_formatado"] = formatar_moeda(
+            disponivel
+        )
+
+        cartao["percentual_utilizado"] = float(percentual)
+
+        cartao["status_limite"] = status_limite
+        cartao["classe_limite"] = classe_limite
+
+        # Acumula os totais de todos os cartões
+        limite_total_cartoes += limite
+        comprometido_total_cartoes += comprometido
+
+    # Calcula o limite disponível total
+    disponivel_total_cartoes = (
+        limite_total_cartoes - comprometido_total_cartoes
+    )
+
+    # Calcula o percentual geral de utilização
+    if limite_total_cartoes > 0:
+
+        percentual_total_cartoes = (
+            comprometido_total_cartoes
+            / limite_total_cartoes
+        ) * Decimal("100")
+
+        percentual_total_cartoes = (
+            percentual_total_cartoes.quantize(
+                Decimal("0.1"),
+                rounding=ROUND_HALF_UP
+            )
+        )
+
+    else:
+        percentual_total_cartoes = Decimal("0.0")
         
             # Formata as informações das compras
     for compra in compras:
@@ -1618,6 +1747,10 @@ def gerenciar_cartoes():
     return render_template(
         "cartoes.html",
         cartoes=cartoes,
+        limite_total_cartoes=formatar_moeda(limite_total_cartoes),
+        comprometido_total_cartoes=formatar_moeda(comprometido_total_cartoes),
+        disponivel_total_cartoes=formatar_moeda(disponivel_total_cartoes),
+        percentual_total_cartoes=float(percentual_total_cartoes),
         cartoes_ativos=cartoes_ativos,
         categorias=categorias,
         compras=compras,
