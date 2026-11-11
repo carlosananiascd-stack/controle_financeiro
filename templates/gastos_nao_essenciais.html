@@ -328,14 +328,38 @@
                                     </td>
 
                                     <td>
-                                        <a
-                                            href="{{ url_for('editar_despesa', despesa_id=despesa.id) }}"
-                                            class="primary-button"
-                                            style="text-decoration: none;"
-                                        >
-                                            Editar
-                                        </a>
-                                    </td>
+    <div style="display: flex; align-items: center; gap: 8px;">
+
+        <a
+            href="{{ url_for('editar_despesa', despesa_id=despesa.id) }}"
+            class="primary-button"
+            style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center; height: 34px; box-sizing: border-box;"
+        >
+            Editar
+        </a>
+
+        <form
+            method="POST"
+            action="{{ url_for('excluir_despesa', despesa_id=despesa.id) }}"
+            class="purchase-delete-form"
+            style="margin: 0; padding: 0; display: flex; align-items: center;"
+            onsubmit="return confirm('Tem certeza de que deseja excluir esta despesa não essencial?');"
+        >
+
+            <input type="hidden" name="tipo_categoria" value="NAO_ESSENCIAL">
+
+            <button
+                type="submit"
+                class="primary-button"
+                style="background-color: #dc3545; border-color: #dc3545; color: white; display: inline-flex; align-items: center; justify-content: center; height: 34px; box-sizing: border-box;"
+            >
+                Excluir
+            </button>
+
+        </form>
+
+    </div>
+</td>
 
                                 </tr>
 

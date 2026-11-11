@@ -1068,6 +1068,13 @@ def gerenciar_gastos_essenciais():
             despesa["forma_pagamento"]
         )
 
+    if request.args.get("excluido") == "1":
+
+        mensagem = "Despesa excluída com sucesso!"
+
+    if request.args.get("erro_exclusao"):
+
+        erro = erro or request.args.get("erro_exclusao")
 
     if request.args.get("atualizado") == "1":
 
@@ -1316,6 +1323,13 @@ def gerenciar_gastos_nao_essenciais():
             despesa["forma_pagamento"]
         )
 
+    if request.args.get("excluido") == "1":
+
+        mensagem = "Despesa excluída com sucesso!"
+
+    if request.args.get("erro_exclusao"):
+
+        erro = erro or request.args.get("erro_exclusao")
 
     if request.args.get("atualizado") == "1":
 
@@ -1521,6 +1535,108 @@ def editar_despesa(despesa_id):
         erro=erro
     )
 
+
+# =====================================
+# EXCLUIR DESPESAS
+# =====================================
+
+@app.route("/despesas/<int:despesa_id>/excluir", methods=["POST"])
+def excluir_despesa(despesa_id):
+
+    conexao = None
+    cursor = None
+
+    # Identifica de qual página veio a solicitação
+    tipo_solicitado = request.form.get("tipo_categoria", "")
+
+    rotas_retorno = {
+        "ESSENCIAL": "gerenciar_gastos_essenciais",
+        "NAO_ESSENCIAL": "gerenciar_gastos_nao_essenciais"
+    }
+
+    rota_retorno = rotas_retorno.get(tipo_solicitado, "inicio")
+
+    try:
+
+        if tipo_solicitado not in rotas_retorno:
+            raise ValueError("Tipo de despesa inválido.")
+
+        # Conecta ao banco de dados
+        conexao = conectar()
+        cursor = conexao.cursor(dictionary=True)
+
+        # Verifica se a despesa existe e identifica sua categoria
+        cursor.execute("""
+            SELECT
+                d.id,
+                d.descricao,
+                c.tipo AS categoria_tipo
+
+            FROM despesas d
+
+            INNER JOIN categorias c
+                ON c.id = d.categoria_id
+
+            WHERE d.id = %s
+
+            FOR UPDATE
+        """, (despesa_id,))
+
+        despesa = cursor.fetchone()
+
+        if despesa is None:
+            raise ValueError("Despesa não encontrada.")
+
+        # Impede excluir uma despesa pela página errada
+        if despesa["categoria_tipo"] != tipo_solicitado:
+            raise ValueError("Esta despesa não pertence a esta categoria.")
+
+        # Exclui somente a despesa selecionada
+        cursor.execute("""
+            DELETE FROM despesas
+            WHERE id = %s
+        """, (despesa_id,))
+
+        # Confirma a exclusão no banco
+        conexao.commit()
+
+        return redirect(
+            url_for(rota_retorno, excluido="1")
+        )
+
+    except ValueError as erro_validacao:
+
+        if conexao is not None and conexao.is_connected():
+            conexao.rollback()
+
+        return redirect(
+            url_for(
+                rota_retorno,
+                erro_exclusao=str(erro_validacao)
+            )
+        )
+
+    except Error as erro_banco:
+
+        print("Erro ao excluir despesa:", erro_banco)
+
+        if conexao is not None and conexao.is_connected():
+            conexao.rollback()
+
+        return redirect(
+            url_for(
+                rota_retorno,
+                erro_exclusao="Não foi possível excluir a despesa."
+            )
+        )
+
+    finally:
+
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None and conexao.is_connected():
+            conexao.close()
 
 # =====================================
 # CADASTRO E CONSULTA DE CARTÕES
