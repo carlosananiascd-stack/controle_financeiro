@@ -1069,7 +1069,11 @@ def gerenciar_gastos_essenciais():
         )
 
 
-    if request.args.get("salvo") == "1":
+    if request.args.get("atualizado") == "1":
+
+        mensagem = "Despesa essencial atualizada com sucesso!"
+
+    elif request.args.get("salvo") == "1":
 
         mensagem = "Despesa essencial cadastrada com sucesso!"
 
@@ -1313,7 +1317,11 @@ def gerenciar_gastos_nao_essenciais():
         )
 
 
-    if request.args.get("salvo") == "1":
+    if request.args.get("atualizado") == "1":
+
+        mensagem = "Despesa não essencial atualizada com sucesso!"
+
+    elif request.args.get("salvo") == "1":
 
         mensagem = "Despesa não essencial cadastrada com sucesso!"
 
