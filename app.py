@@ -625,8 +625,17 @@ def gerenciar_receitas():
         )
 
 
-    if request.args.get("salvo") == "1":
+    if request.args.get("atualizado") == "1":
+
+        mensagem = "Receita atualizada com sucesso!"
+
+    elif request.args.get("salvo") == "1":
+
         mensagem = "Receita cadastrada com sucesso!"
+
+    elif request.args.get("erro"):
+
+        erro = erro or request.args.get("erro")
 
 
     return render_template(
@@ -637,6 +646,193 @@ def gerenciar_receitas():
         erro=erro
     )
 
+# =====================================
+# EDIÇÃO DE RECEITAS
+# =====================================
+
+@app.route("/receitas/<int:receita_id>/editar", methods=["GET", "POST"])
+def editar_receita(receita_id):
+
+    conexao = None
+    cursor = None
+    receita = None
+    erro = None
+
+    try:
+
+        # Conecta ao banco de dados
+        conexao = conectar()
+
+        cursor = conexao.cursor(dictionary=True)
+
+        # Busca a receita pelo identificador
+        cursor.execute("""
+            SELECT
+                id,
+                descricao,
+                tipo,
+                valor,
+                data_recebimento,
+                observacoes
+
+            FROM receitas
+
+            WHERE id = %s
+        """, (receita_id,))
+
+        receita = cursor.fetchone()
+
+        # Verifica se a receita existe
+        if receita is None:
+            return redirect(
+                url_for(
+                    "gerenciar_receitas",
+                    erro="Receita não encontrada."
+                )
+            )
+
+        # Processa o formulário de edição
+        if request.method == "POST":
+
+            descricao = request.form.get(
+                "descricao", ""
+            ).strip()
+
+            tipo = request.form.get("tipo", "")
+
+            valor_texto = request.form.get("valor", "")
+
+            data_texto = request.form.get(
+                "data_recebimento", ""
+            )
+
+            observacoes = request.form.get(
+                "observacoes", ""
+            ).strip()
+
+            # Valida a descrição
+            if not descricao:
+                raise ValueError(
+                    "Informe a descrição da receita."
+                )
+
+            # Valida o tipo
+            if tipo not in [
+                "SALARIO",
+                "RENDA_EXTRA",
+                "OUTRA"
+            ]:
+                raise ValueError(
+                    "Selecione um tipo de receita válido."
+                )
+
+            # Converte o valor
+            valor = converter_valor(valor_texto)
+
+            if valor <= 0:
+                raise ValueError(
+                    "O valor precisa ser maior que zero."
+                )
+
+            # Valida a data
+            try:
+                data_recebimento = date.fromisoformat(
+                    data_texto
+                )
+            except ValueError:
+                raise ValueError(
+                    "Informe uma data de recebimento válida."
+                )
+
+            # Atualiza a receita existente
+            cursor.execute("""
+                UPDATE receitas
+
+                SET
+                    descricao = %s,
+                    tipo = %s,
+                    valor = %s,
+                    data_recebimento = %s,
+                    observacoes = %s
+
+                WHERE id = %s
+            """, (
+                descricao,
+                tipo,
+                valor,
+                data_recebimento,
+                observacoes or None,
+                receita_id
+            ))
+
+            # Confirma a atualização
+            conexao.commit()
+
+            # Retorna à página de receitas
+            return redirect(
+                url_for(
+                    "gerenciar_receitas",
+                    atualizado="1"
+                )
+            )
+
+    except (InvalidOperation, ValueError) as erro_validacao:
+
+        erro = str(erro_validacao)
+
+    except Error as erro_banco:
+
+        print("Erro ao editar receita:", erro_banco)
+
+        erro = "Não foi possível atualizar a receita."
+
+    finally:
+
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None and conexao.is_connected():
+            conexao.close()
+
+    # Preserva os dados digitados caso exista um erro
+    if receita is not None:
+
+        if request.method == "POST":
+
+            receita["descricao"] = request.form.get(
+                "descricao", ""
+            )
+
+            receita["tipo"] = request.form.get("tipo", "")
+
+            receita["valor_input"] = request.form.get(
+                "valor", ""
+            )
+
+            receita["data_recebimento_input"] = (
+                request.form.get("data_recebimento", "")
+            )
+
+            receita["observacoes"] = request.form.get(
+                "observacoes", ""
+            )
+
+        else:
+
+            receita["valor_input"] = str(
+                receita["valor"]
+            ).replace(".", ",")
+
+            receita["data_recebimento_input"] = (
+                receita["data_recebimento"].isoformat()
+            )
+
+    # Abre a página de edição
+    return render_template(
+        "editar_receita.html",
+        receita=receita,
+        erro=erro
+    )
 
 # =====================================
 # CADASTRO DE GASTOS ESSENCIAIS

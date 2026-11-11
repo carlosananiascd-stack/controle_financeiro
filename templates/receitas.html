@@ -258,6 +258,8 @@
 
                                 <th>Valor</th>
 
+                                <th>Ações</th>
+
                             </tr>
 
                         </thead>
@@ -280,6 +282,16 @@
 
                                     <td class="money-value">
                                         {{ receita.valor_formatado }}
+                                    </td>
+
+                                    <td>
+                                       <a
+                                            href="{{ url_for('editar_receita', receita_id=receita.id) }}"
+                                            class="primary-button"
+                                            style="text-decoration: none;"
+                                        >
+                                            Editar
+                                        </a>
                                     </td>
 
                                 </tr>

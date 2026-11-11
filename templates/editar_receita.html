@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Editar receita - Meu Financeiro</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <!-- MENU LATERAL -->
+
+    <aside class="sidebar">
+
+        <div class="brand">
+
+            <div class="brand-icon">MF</div>
+
+            <div>
+                <h2>Meu Financeiro</h2>
+                <span>CONTROLE PESSOAL</span>
+            </div>
+
+        </div>
+
+        <p class="menu-title">MENU PRINCIPAL</p>
+
+        <nav class="menu">
+
+            <a href="/" class="menu-item">
+                <span>▦</span> Visão geral
+            </a>
+
+            <a href="/receitas" class="menu-item active">
+                <span>↗</span> Salário e receitas
+            </a>
+
+            <a href="/gastos-essenciais" class="menu-item">
+                <span>⌂</span> Gastos essenciais
+            </a>
+
+            <a href="/gastos-nao-essenciais" class="menu-item">
+                <span>◇</span> Gastos não essenciais
+            </a>
+
+            <a href="/cartoes" class="menu-item">
+                <span>▣</span> Cartões de crédito
+            </a>
+
+            <a href="/relatorios" class="menu-item">
+                <span>▤</span> Relatórios
+            </a>
+
+        </nav>
+
+        <div class="sidebar-bottom">
+
+            <strong>Controle financeiro</strong>
+
+            <p>Organize seu dinheiro e acompanhe sua evolução.</p>
+
+        </div>
+
+    </aside>
+
+
+    <!-- CONTEÚDO PRINCIPAL -->
+
+    <main class="main-content">
+
+        <header class="topbar">
+
+            <div>
+
+                <span class="eyebrow">GESTÃO DE RECEITAS</span>
+
+                <h1>Editar receita</h1>
+
+                <p>Atualize as informações do recebimento selecionado.</p>
+
+            </div>
+
+            <a href="/receitas" class="month-label">
+                ← Voltar às receitas
+            </a>
+
+        </header>
+
+
+        <!-- MENSAGEM DE ERRO -->
+
+        {% if erro %}
+
+            <div class="alert error-alert">
+                {{ erro }}
+            </div>
+
+        {% endif %}
+
+
+        {% if receita %}
+
+            <!-- FORMULÁRIO DE EDIÇÃO -->
+
+            <section class="panel form-panel">
+
+                <div class="panel-header">
+
+                    <h3>Atualizar recebimento</h3>
+
+                    <p>Altere os campos necessários e salve as modificações.</p>
+
+                </div>
+
+
+                <form
+                    method="POST"
+                    action="{{ url_for('editar_receita', receita_id=receita.id) }}"
+                    class="income-form"
+                >
+
+                    <div class="form-grid">
+
+                        <!-- DESCRIÇÃO -->
+
+                        <div class="form-field">
+
+                            <label for="descricao">Descrição</label>
+
+                            <input
+                                type="text"
+                                id="descricao"
+                                name="descricao"
+                                maxlength="150"
+                                value="{{ receita.descricao }}"
+                                required
+                            >
+
+                        </div>
+
+
+                        <!-- TIPO DE RECEITA -->
+
+                        <div class="form-field">
+
+                            <label for="tipo">Tipo de receita</label>
+
+                            <select id="tipo" name="tipo" required>
+
+                                <option value="">Selecione</option>
+
+                                <option
+                                    value="SALARIO"
+                                    {% if receita.tipo == "SALARIO" %}selected{% endif %}
+                                >
+                                    Salário
+                                </option>
+
+                                <option
+                                    value="RENDA_EXTRA"
+                                    {% if receita.tipo == "RENDA_EXTRA" %}selected{% endif %}
+                                >
+                                    Renda extra
+                                </option>
+
+                                <option
+                                    value="OUTRA"
+                                    {% if receita.tipo == "OUTRA" %}selected{% endif %}
+                                >
+                                    Outra receita
+                                </option>
+
+                            </select>
+
+                        </div>
+
+
+                        <!-- VALOR -->
+
+                        <div class="form-field">
+
+                            <label for="valor">Valor recebido (R$)</label>
+
+                            <input
+                                type="text"
+                                id="valor"
+                                name="valor"
+                                inputmode="decimal"
+                                value="{{ receita.valor_input }}"
+                                required
+                            >
+
+                        </div>
+
+
+                        <!-- DATA -->
+
+                        <div class="form-field">
+
+                            <label for="data_recebimento">
+                                Data de recebimento
+                            </label>
+
+                            <input
+                                type="date"
+                                id="data_recebimento"
+                                name="data_recebimento"
+                                value="{{ receita.data_recebimento_input }}"
+                                required
+                            >
+
+                        </div>
+
+
+                        <!-- OBSERVAÇÕES -->
+
+                        <div class="form-field full-width">
+
+                            <label for="observacoes">Observações</label>
+
+                            <textarea
+                                id="observacoes"
+                                name="observacoes"
+                                rows="3"
+                                placeholder="Informações adicionais (opcional)"
+                            >{{ receita.observacoes or '' }}</textarea>
+
+                        </div>
+
+                    </div>
+
+
+                    <!-- BOTÕES -->
+
+                    <div class="edit-form-actions">
+
+                        <button type="submit" class="primary-button">
+                            Salvar alterações
+                        </button>
+
+                        <a href="/receitas" class="primary-button"
+                            style="margin-left: 12px; text-decoration: none;">
+                            Cancelar
+                        </a>
+
+                    </div>
+
+                </form>
+
+            </section>
+
+        {% else %}
+
+            <section class="panel">
+
+                <div class="empty-state">
+
+                    <div class="empty-icon">!</div>
+
+                    <strong>Receita não disponível</strong>
+
+                    <p>Não foi possível carregar os dados desse recebimento.</p>
+
+                    <a href="/receitas" class="primary-button">
+                        Voltar às receitas
+                    </a>
+
+                </div>
+
+            </section>
+
+        {% endif %}
+
+    </main>
+
+</div>
+
+</body>
+</html>
