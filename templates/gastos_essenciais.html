@@ -299,6 +299,8 @@
 
                                 <th>Valor</th>
 
+                                <th>Ações</th>
+
                             </tr>
 
                         </thead>
@@ -323,6 +325,16 @@
 
                                     <td class="money-value">
                                         {{ despesa.valor_formatado }}
+                                    </td>
+
+                                    <td>
+                                        <a
+                                            href="{{ url_for('editar_despesa', despesa_id=despesa.id) }}"
+                                            class="primary-button"
+                                            style="text-decoration: none;"
+                                        >
+                                            Editar
+                                        </a>
                                     </td>
 
                                 </tr>

@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Editar despesa - Meu Financeiro</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <!-- MENU LATERAL -->
+
+    <aside class="sidebar">
+
+        <div class="brand">
+
+            <div class="brand-icon">MF</div>
+
+            <div>
+                <h2>Meu Financeiro</h2>
+                <span>CONTROLE PESSOAL</span>
+            </div>
+
+        </div>
+
+        <p class="menu-title">MENU PRINCIPAL</p>
+
+        <nav class="menu">
+
+            <a href="/" class="menu-item">
+                <span>▦</span> Visão geral
+            </a>
+
+            <a href="/receitas" class="menu-item">
+                <span>↗</span> Salário e receitas
+            </a>
+
+            <a href="/gastos-essenciais"
+               class="menu-item {% if tipo_categoria == 'ESSENCIAL' %}active{% endif %}">
+                <span>⌂</span> Gastos essenciais
+            </a>
+
+            <a href="/gastos-nao-essenciais"
+               class="menu-item {% if tipo_categoria == 'NAO_ESSENCIAL' %}active{% endif %}">
+                <span>◇</span> Gastos não essenciais
+            </a>
+
+            <a href="/cartoes" class="menu-item">
+                <span>▣</span> Cartões de crédito
+            </a>
+
+            <a href="/relatorios" class="menu-item">
+                <span>▤</span> Relatórios
+            </a>
+
+        </nav>
+
+        <div class="sidebar-bottom">
+
+            <strong>Controle financeiro</strong>
+
+            <p>Organize seu dinheiro e acompanhe sua evolução.</p>
+
+        </div>
+
+    </aside>
+
+
+    <!-- CONTEÚDO PRINCIPAL -->
+
+    <main class="main-content">
+
+        <header class="topbar">
+
+            <div>
+
+                <span class="eyebrow">GESTÃO DE DESPESAS</span>
+
+                <h1>
+                    {% if tipo_categoria == "ESSENCIAL" %}
+                        Editar gasto essencial
+                    {% else %}
+                        Editar gasto não essencial
+                    {% endif %}
+                </h1>
+
+                <p>Atualize as informações da sua despesa.</p>
+
+            </div>
+
+        </header>
+
+
+        <!-- MENSAGEM DE ERRO -->
+
+        {% if erro %}
+
+            <div class="alert error-alert">
+                {{ erro }}
+            </div>
+
+        {% endif %}
+
+
+        {% if despesa %}
+
+            <section class="panel form-panel">
+
+                <div class="panel-header">
+
+                    <h3>Dados da despesa</h3>
+
+                    <p>Altere os campos necessários.</p>
+
+                </div>
+
+
+                <form
+                    method="POST"
+                    action="{{ url_for('editar_despesa', despesa_id=despesa.id) }}"
+                    class="income-form"
+                >
+
+                    <div class="form-grid">
+
+                        <!-- DESCRIÇÃO -->
+
+                        <div class="form-field">
+
+                            <label for="descricao">Descrição</label>
+
+                            <input
+                                type="text"
+                                id="descricao"
+                                name="descricao"
+                                maxlength="150"
+                                value="{{ despesa.descricao }}"
+                                required
+                            >
+
+                        </div>
+
+
+                        <!-- CATEGORIA -->
+
+                        <div class="form-field">
+
+                            <label for="categoria_id">Categoria</label>
+
+                            <select
+                                id="categoria_id"
+                                name="categoria_id"
+                                required
+                            >
+
+                                <option value="">Selecione uma categoria</option>
+
+                                {% for categoria in categorias %}
+
+                                    <option
+                                        value="{{ categoria.id }}"
+                                        {% if categoria.id == despesa.categoria_id %}selected{% endif %}
+                                    >
+                                        {{ categoria.nome }}
+                                    </option>
+
+                                {% endfor %}
+
+                            </select>
+
+                        </div>
+
+
+                        <!-- VALOR -->
+
+                        <div class="form-field">
+
+                            <label for="valor">Valor (R$)</label>
+
+                            <input
+                                type="text"
+                                id="valor"
+                                name="valor"
+                                inputmode="decimal"
+                                value="{{ despesa.valor_input }}"
+                                required
+                            >
+
+                        </div>
+
+
+                        <!-- DATA -->
+
+                        <div class="form-field">
+
+                            <label for="data_despesa">Data da despesa</label>
+
+                            <input
+                                type="date"
+                                id="data_despesa"
+                                name="data_despesa"
+                                value="{{ despesa.data_despesa_input }}"
+                                required
+                            >
+
+                        </div>
+
+
+                        <!-- FORMA DE PAGAMENTO -->
+
+                        <div class="form-field">
+
+                            <label for="forma_pagamento">
+                                Forma de pagamento
+                            </label>
+
+                            <select
+                                id="forma_pagamento"
+                                name="forma_pagamento"
+                                required
+                            >
+
+                                <option value="">Selecione</option>
+
+                                <option value="PIX"
+                                    {% if despesa.forma_pagamento == "PIX" %}selected{% endif %}>
+                                    PIX
+                                </option>
+
+                                <option value="DEBITO"
+                                    {% if despesa.forma_pagamento == "DEBITO" %}selected{% endif %}>
+                                    Cartão de débito
+                                </option>
+
+                                <option value="DINHEIRO"
+                                    {% if despesa.forma_pagamento == "DINHEIRO" %}selected{% endif %}>
+                                    Dinheiro
+                                </option>
+
+                                <option value="TRANSFERENCIA"
+                                    {% if despesa.forma_pagamento == "TRANSFERENCIA" %}selected{% endif %}>
+                                    Transferência
+                                </option>
+
+                                <option value="BOLETO"
+                                    {% if despesa.forma_pagamento == "BOLETO" %}selected{% endif %}>
+                                    Boleto
+                                </option>
+
+                                <option value="OUTRO"
+                                    {% if despesa.forma_pagamento == "OUTRO" %}selected{% endif %}>
+                                    Outro
+                                </option>
+
+                            </select>
+
+                        </div>
+
+
+                        <!-- OBSERVAÇÕES -->
+
+                        <div class="form-field full-width">
+
+                            <label for="observacoes">Observações</label>
+
+                            <textarea
+                                id="observacoes"
+                                name="observacoes"
+                                rows="3"
+                                placeholder="Informações adicionais (opcional)"
+                            >{{ despesa.observacoes or '' }}</textarea>
+
+                        </div>
+
+                    </div>
+
+
+                    <!-- BOTÕES -->
+
+                    <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+
+                        <button type="submit" class="primary-button">
+                            Salvar alterações
+                        </button>
+
+                        <a
+                            href="{{ url_for('gerenciar_gastos_essenciais') if tipo_categoria == 'ESSENCIAL' else url_for('gerenciar_gastos_nao_essenciais') }}"
+                            class="primary-button"
+                            style="text-decoration: none;"
+                        >
+                            Cancelar
+                        </a>
+
+                    </div>
+
+                </form>
+
+            </section>
+
+        {% endif %}
+
+    </main>
+
+</div>
+
+</body>
+</html>

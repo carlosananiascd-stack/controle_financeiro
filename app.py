@@ -1327,6 +1327,192 @@ def gerenciar_gastos_nao_essenciais():
         erro=erro
     )
 
+# =====================================
+# EDIÇÃO DE DESPESAS
+# =====================================
+
+@app.route("/despesas/<int:despesa_id>/editar", methods=["GET", "POST"])
+def editar_despesa(despesa_id):
+
+    conexao = None
+    cursor = None
+    despesa = None
+    categorias = []
+    erro = None
+    tipo_categoria = None
+
+    try:
+        conexao = conectar()
+        cursor = conexao.cursor(dictionary=True)
+
+        # Busca a despesa e identifica seu tipo
+        cursor.execute("""
+            SELECT
+                d.id,
+                d.descricao,
+                d.categoria_id,
+                d.valor,
+                d.data_despesa,
+                d.forma_pagamento,
+                d.observacoes,
+                c.tipo AS categoria_tipo
+
+            FROM despesas d
+
+            INNER JOIN categorias c
+                ON c.id = d.categoria_id
+
+            WHERE d.id = %s
+        """, (despesa_id,))
+
+        despesa = cursor.fetchone()
+
+        if despesa is None:
+            return redirect(url_for("inicio"))
+
+        tipo_categoria = despesa["categoria_tipo"]
+
+        # Busca somente categorias do mesmo tipo
+        cursor.execute("""
+            SELECT id, nome
+            FROM categorias
+            WHERE tipo = %s
+            AND (ativa = TRUE OR id = %s)
+            ORDER BY nome
+        """, (tipo_categoria, despesa["categoria_id"]))
+
+        categorias = cursor.fetchall()
+
+        # Processa o formulário de edição
+        if request.method == "POST":
+
+            descricao = request.form.get("descricao", "").strip()
+            categoria_id = int(request.form.get("categoria_id", ""))
+            valor = converter_valor(request.form.get("valor", ""))
+            data_despesa = date.fromisoformat(
+                request.form.get("data_despesa", "")
+            )
+            forma_pagamento = request.form.get("forma_pagamento", "")
+            observacoes = request.form.get("observacoes", "").strip()
+
+            if not descricao:
+                raise ValueError("Informe a descrição da despesa.")
+
+            if valor <= 0:
+                raise ValueError("O valor precisa ser maior que zero.")
+
+            formas_validas = [
+                "PIX",
+                "DEBITO",
+                "DINHEIRO",
+                "TRANSFERENCIA",
+                "BOLETO",
+                "OUTRO"
+            ]
+
+            if forma_pagamento not in formas_validas:
+                raise ValueError("Selecione uma forma de pagamento válida.")
+
+            # Confirma que a categoria pertence ao mesmo grupo
+            cursor.execute("""
+                SELECT id
+                FROM categorias
+                WHERE id = %s
+                AND tipo = %s
+                AND ativa = TRUE
+            """, (categoria_id, tipo_categoria))
+
+            categoria = cursor.fetchone()
+
+            if categoria is None:
+                raise ValueError("Selecione uma categoria válida.")
+
+            # Atualiza a despesa
+            cursor.execute("""
+                UPDATE despesas
+                SET
+                    categoria_id = %s,
+                    descricao = %s,
+                    valor = %s,
+                    data_despesa = %s,
+                    forma_pagamento = %s,
+                    observacoes = %s
+                WHERE id = %s
+            """, (
+                categoria_id,
+                descricao,
+                valor,
+                data_despesa,
+                forma_pagamento,
+                observacoes or None,
+                despesa_id
+            ))
+
+            conexao.commit()
+
+            if tipo_categoria == "ESSENCIAL":
+                return redirect(
+                    url_for("gerenciar_gastos_essenciais", atualizado="1")
+                )
+
+            return redirect(
+                url_for("gerenciar_gastos_nao_essenciais", atualizado="1")
+            )
+
+    except (InvalidOperation, ValueError) as erro_validacao:
+        erro = str(erro_validacao)
+
+    except Error as erro_banco:
+        print("Erro ao editar despesa:", erro_banco)
+
+        if conexao is not None and conexao.is_connected():
+            conexao.rollback()
+
+        erro = "Não foi possível atualizar a despesa."
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None and conexao.is_connected():
+            conexao.close()
+
+    # Preserva os dados digitados caso ocorra algum erro
+    if despesa is not None:
+
+        if request.method == "POST":
+            despesa["descricao"] = request.form.get("descricao", "")
+
+            try:
+                despesa["categoria_id"] = int(
+                    request.form.get("categoria_id", "")
+                )
+            except ValueError:
+                pass
+
+            despesa["valor_input"] = request.form.get("valor", "")
+            despesa["data_despesa_input"] = request.form.get(
+                "data_despesa", ""
+            )
+            despesa["forma_pagamento"] = request.form.get(
+                "forma_pagamento", ""
+            )
+            despesa["observacoes"] = request.form.get("observacoes", "")
+
+        else:
+            despesa["valor_input"] = str(despesa["valor"]).replace(".", ",")
+            despesa["data_despesa_input"] = (
+                despesa["data_despesa"].isoformat()
+            )
+
+    return render_template(
+        "editar_despesa.html",
+        despesa=despesa,
+        categorias=categorias,
+        tipo_categoria=tipo_categoria,
+        erro=erro
+    )
+
 
 # =====================================
 # CADASTRO E CONSULTA DE CARTÕES
