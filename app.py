@@ -3307,6 +3307,7 @@ def relatorios():
 
     despesas_por_categoria = []
     movimentacoes = []
+    evolucao_mensal = []
     erro = None
 
     conexao = None
@@ -3459,6 +3460,155 @@ def relatorios():
             grafico_despesas = (
                 "conic-gradient(#E8EDF3 0deg 360deg)"
             )
+
+
+       
+        # =====================================
+        # EVOLUÇÃO FINANCEIRA ANUAL
+        # JANEIRO A DEZEMBRO
+        # =====================================
+
+        nomes_meses_abreviados = [
+            "Jan", "Fev", "Mar", "Abr",
+            "Mai", "Jun", "Jul", "Ago",
+            "Set", "Out", "Nov", "Dez"
+        ]
+
+        evolucao_mensal = []
+
+        # Cria os 12 meses do ano selecionado
+        for numero_mes in range(1, 13):
+
+            evolucao_mensal.append({
+                "ano": ano_selecionado,
+                "numero_mes": numero_mes,
+                "mes_label": nomes_meses_abreviados[numero_mes - 1],
+                "receitas": Decimal("0.00"),
+                "despesas": Decimal("0.00")
+            })
+
+        # Define o período completo do ano
+        inicio_evolucao = date(ano_selecionado, 1, 1)
+        fim_evolucao = date(ano_selecionado + 1, 1, 1)
+
+        # Consulta receitas, despesas e parcelas dos cartões
+        cursor.execute("""
+            SELECT
+                YEAR(m.data_movimentacao) AS ano,
+                MONTH(m.data_movimentacao) AS mes,
+                m.tipo_movimentacao,
+                COALESCE(SUM(m.valor), 0) AS total
+
+            FROM (
+
+                SELECT
+                    r.data_recebimento AS data_movimentacao,
+                    'RECEITA' AS tipo_movimentacao,
+                    r.valor
+                FROM receitas r
+                WHERE r.data_recebimento >= %s
+                AND r.data_recebimento < %s
+
+                UNION ALL
+
+                SELECT
+                    d.data_despesa AS data_movimentacao,
+                    'DESPESA' AS tipo_movimentacao,
+                    d.valor
+                FROM despesas d
+                WHERE d.data_despesa >= %s
+                AND d.data_despesa < %s
+
+                UNION ALL
+
+                SELECT
+                    f.mes_referencia AS data_movimentacao,
+                    'DESPESA' AS tipo_movimentacao,
+                    pc.valor
+                FROM parcelas_cartao pc
+                INNER JOIN faturas f
+                    ON f.id = pc.fatura_id
+                WHERE f.mes_referencia >= %s
+                AND f.mes_referencia < %s
+
+            ) AS m
+
+            GROUP BY
+                YEAR(m.data_movimentacao),
+                MONTH(m.data_movimentacao),
+                m.tipo_movimentacao
+
+            ORDER BY ano, mes
+
+        """, (
+            inicio_evolucao, fim_evolucao,
+            inicio_evolucao, fim_evolucao,
+            inicio_evolucao, fim_evolucao
+        ))
+
+        # Relaciona os resultados aos respectivos meses
+        periodos_por_chave = {
+            (periodo["ano"], periodo["numero_mes"]): periodo
+            for periodo in evolucao_mensal
+        }
+
+        for registro in cursor.fetchall():
+
+            chave = (registro["ano"], registro["mes"])
+            periodo = periodos_por_chave.get(chave)
+
+            if periodo is not None:
+
+                total = registro["total"] or Decimal("0.00")
+
+                if registro["tipo_movimentacao"] == "RECEITA":
+                    periodo["receitas"] = total
+                else:
+                    periodo["despesas"] = total
+
+        # Calcula o maior valor para dimensionar as barras
+        maior_valor = max(
+            (
+                max(periodo["receitas"], periodo["despesas"])
+                for periodo in evolucao_mensal
+            ),
+            default=Decimal("0.00")
+        )
+
+        # Calcula o saldo e formata os valores
+        for periodo in evolucao_mensal:
+
+            periodo["saldo"] = (
+                periodo["receitas"] - periodo["despesas"]
+            )
+
+            periodo["receitas_formatado"] = formatar_moeda(
+                periodo["receitas"]
+            )
+
+            periodo["despesas_formatado"] = formatar_moeda(
+                periodo["despesas"]
+            )
+
+            periodo["saldo_formatado"] = formatar_moeda(
+                periodo["saldo"]
+            )
+
+            if maior_valor > 0:
+
+                periodo["receitas_largura"] = float(
+                    periodo["receitas"] / maior_valor * Decimal("100")
+                )
+
+                periodo["despesas_largura"] = float(
+                    periodo["despesas"] / maior_valor * Decimal("100")
+                )
+
+            else:
+
+                periodo["receitas_largura"] = 0
+                periodo["despesas_largura"] = 0
+
 
         # =====================================
         # CONSULTA AS MOVIMENTAÇÕES DO PERÍODO
@@ -3617,6 +3767,8 @@ def relatorios():
         compras_cartao_total=formatar_moeda(compras_cartao),
 
         grafico_despesas=grafico_despesas,
+        
+        evolucao_mensal=evolucao_mensal,
 
         despesas_por_categoria=despesas_por_categoria,
         movimentacoes=movimentacoes,

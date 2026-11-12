@@ -194,6 +194,175 @@
 </section>
 
 
+
+<!-- EVOLUÇÃO FINANCEIRA DOS ÚLTIMOS 12 MESES -->
+
+<section class="panel" style="margin-bottom: 24px;">
+
+    <div class="panel-header">
+        <div>
+            <h3>Evolução financeira anual</h3>
+            <p>Comparação das receitas, despesas e saldo de janeiro a dezembro.</p>
+        </div>
+    </div>
+
+    {% if evolucao_mensal %}
+
+        <!-- LEGENDA -->
+
+        <div style="display: flex; gap: 16px; margin-bottom: 18px; font-size: 12px;">
+
+            <span>
+                <span style="display: inline-block; width: 9px; height: 9px; background: #16A36A; border-radius: 3px;"></span>
+                Receitas
+            </span>
+
+            <span>
+                <span style="display: inline-block; width: 9px; height: 9px; background: #E9A23B; border-radius: 3px;"></span>
+                Despesas
+            </span>
+
+        </div>
+
+        <!-- MESES NA HORIZONTAL -->
+
+        <div style="
+            display: flex;
+            gap: 12px;
+            overflow-x: auto;
+            padding-bottom: 12px;
+            align-items: stretch;
+        ">
+
+            {% for periodo in evolucao_mensal %}
+
+                <div style="
+                    flex: 0 0 150px;
+                    min-width: 150px;
+                    box-sizing: border-box;
+                    border: 1px solid #edf0f4;
+                    border-radius: 10px;
+                    padding: 12px;
+                    background: #ffffff;
+                ">
+
+                    <!-- MÊS -->
+
+                    <h4 style="
+                        text-align: center;
+                        margin: 0 0 14px 0;
+                        font-size: 14px;
+                    ">
+                        {{ periodo.mes_label }}
+                    </h4>
+
+                    <!-- RECEITAS -->
+
+                    <div style="margin-bottom: 14px;">
+
+                        <div style="
+                            display: flex;
+                            justify-content: space-between;
+                            font-size: 11px;
+                            gap: 4px;
+                            margin-bottom: 6px;
+                        ">
+                            <span>Receitas</span>
+                        </div>
+
+                        <strong style="font-size: 12px;">
+                            {{ periodo.receitas_formatado }}
+                        </strong>
+
+                        <div style="
+                            height: 7px;
+                            background: #edf0f4;
+                            border-radius: 8px;
+                            overflow: hidden;
+                            margin-top: 6px;
+                        ">
+                            <div style="
+                                width: {{ periodo.receitas_largura }}%;
+                                height: 100%;
+                                background: #16A36A;
+                                border-radius: 8px;
+                            "></div>
+                        </div>
+
+                    </div>
+
+                    <!-- DESPESAS -->
+
+                    <div style="margin-bottom: 14px;">
+
+                        <div style="
+                            font-size: 11px;
+                            margin-bottom: 6px;
+                        ">
+                            Despesas
+                        </div>
+
+                        <strong style="font-size: 12px;">
+                            {{ periodo.despesas_formatado }}
+                        </strong>
+
+                        <div style="
+                            height: 7px;
+                            background: #edf0f4;
+                            border-radius: 8px;
+                            overflow: hidden;
+                            margin-top: 6px;
+                        ">
+                            <div style="
+                                width: {{ periodo.despesas_largura }}%;
+                                height: 100%;
+                                background: #E9A23B;
+                                border-radius: 8px;
+                            "></div>
+                        </div>
+
+                    </div>
+
+                    <!-- SALDO -->
+
+                    <div style="
+                        border-top: 1px solid #edf0f4;
+                        padding-top: 10px;
+                    ">
+
+                        <span style="font-size: 11px; color: #64748b;">
+                            Saldo mensal
+                        </span>
+
+                        <strong style="
+                            display: block;
+                            margin-top: 4px;
+                            font-size: 12px;
+                            color: {{ '#16A36A' if periodo.saldo >= 0 else '#dc3545' }};
+                        ">
+                            {{ periodo.saldo_formatado }}
+                        </strong>
+
+                    </div>
+
+                </div>
+
+            {% endfor %}
+
+        </div>
+
+    {% else %}
+
+        <div class="empty-state">
+            <strong>Nenhum dado disponível</strong>
+            <p>Não existem movimentações para exibir.</p>
+        </div>
+
+    {% endif %}
+
+</section>
+
+
 <!-- ANÁLISE FINANCEIRA -->
 
 <section class="content-grid">
