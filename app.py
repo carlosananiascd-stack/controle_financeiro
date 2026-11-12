@@ -2224,6 +2224,14 @@ def gerenciar_cartoes():
 
         # Mensagens da página
         
+    if request.args.get("compra_atualizada") == "1":
+
+        mensagem = "Compra atualizada com sucesso e parcelas recalculadas!"
+
+    elif request.args.get("erro_edicao"):
+
+        erro = erro or request.args.get("erro_edicao")
+        
     if request.args.get("compra_excluida") == "1":
         mensagem = "Compra excluída com sucesso!"
 
@@ -2651,6 +2659,428 @@ def registrar_pagamento_fatura():
 
         if conexao is not None and conexao.is_connected():
             conexao.close()
+            
+            
+# =====================================
+# EDIÇÃO DE COMPRAS NO CARTÃO
+# =====================================
+
+@app.route("/compras-cartao/<int:compra_id>/editar", methods=["GET", "POST"])
+def editar_compra_cartao(compra_id):
+
+    conexao = None
+    cursor = None
+    compra = None
+    cartoes = []
+    categorias = []
+    erro = None
+
+    try:
+        conexao = conectar()
+        cursor = conexao.cursor(dictionary=True)
+
+        # Busca a compra selecionada
+        cursor.execute("""
+            SELECT
+                id,
+                cartao_id,
+                categoria_id,
+                descricao,
+                valor_total,
+                data_compra,
+                numero_parcelas,
+                observacoes
+            FROM compras_cartao
+            WHERE id = %s
+            FOR UPDATE
+        """, (compra_id,))
+
+        compra = cursor.fetchone()
+
+        if compra is None:
+            raise ValueError("A compra não foi encontrada.")
+
+        # Busca cartões ativos e mantém disponível o cartão atual, se inativo
+        cursor.execute("""
+            SELECT
+                id,
+                nome,
+                bandeira,
+                ultimos_quatro,
+                ativo,
+                dia_fechamento,
+                dia_vencimento
+            FROM cartoes
+            WHERE ativo = TRUE OR id = %s
+            ORDER BY ativo DESC, nome
+        """, (compra["cartao_id"],))
+
+        cartoes = cursor.fetchall()
+
+        # Busca categorias ativas e mantém disponível a categoria atual, se inativa
+        cursor.execute("""
+            SELECT id, nome, tipo, ativa
+            FROM categorias
+            WHERE ativa = TRUE OR id = %s
+            ORDER BY tipo, nome
+        """, (compra["categoria_id"],))
+
+        categorias = cursor.fetchall()
+
+        # Processa o formulário enviado
+        if request.method == "POST":
+
+            cartao_id_texto = request.form.get("cartao_id", "")
+            categoria_id_texto = request.form.get("categoria_id", "")
+            descricao = request.form.get("descricao", "").strip()
+            valor_texto = request.form.get("valor_total", "")
+            data_texto = request.form.get("data_compra", "")
+            parcelas_texto = request.form.get("numero_parcelas", "")
+            observacoes = request.form.get("observacoes", "").strip()
+
+            # Converte os identificadores e o número de parcelas
+            try:
+                cartao_id = int(cartao_id_texto)
+                categoria_id = int(categoria_id_texto)
+                numero_parcelas = int(parcelas_texto)
+            except ValueError:
+                raise ValueError(
+                    "Selecione o cartão, a categoria e o número de parcelas."
+                )
+
+            if not descricao:
+                raise ValueError("Informe a descrição da compra.")
+
+            if not 1 <= numero_parcelas <= 48:
+                raise ValueError("A compra deve ter entre 1 e 48 parcelas.")
+
+            # Converte e valida o valor total
+            valor_total = converter_valor(valor_texto)
+
+            if valor_total <= 0:
+                raise ValueError("O valor da compra precisa ser maior que zero.")
+
+            if valor_total < Decimal("0.01") * numero_parcelas:
+                raise ValueError(
+                    "O valor total não permite dividir a compra "
+                    "em parcelas de pelo menos R$ 0,01."
+                )
+
+            # Converte a data da compra
+            try:
+                data_compra = date.fromisoformat(data_texto)
+            except ValueError:
+                raise ValueError("Informe uma data de compra válida.")
+
+            # Verifica o cartão selecionado
+            cursor.execute("""
+                SELECT dia_fechamento, dia_vencimento
+                FROM cartoes
+                WHERE id = %s
+                AND (ativo = TRUE OR id = %s)
+            """, (cartao_id, compra["cartao_id"]))
+
+            cartao = cursor.fetchone()
+
+            if cartao is None:
+                raise ValueError("Selecione um cartão ativo válido.")
+
+            # Verifica a categoria selecionada
+            cursor.execute("""
+                SELECT id
+                FROM categorias
+                WHERE id = %s
+                AND (ativa = TRUE OR id = %s)
+                AND tipo IN ('ESSENCIAL', 'NAO_ESSENCIAL')
+            """, (categoria_id, compra["categoria_id"]))
+
+            categoria = cursor.fetchone()
+
+            if categoria is None:
+                raise ValueError("Selecione uma categoria válida.")
+
+            # Identifica as faturas atualmente relacionadas à compra
+            cursor.execute("""
+                SELECT DISTINCT fatura_id
+                FROM parcelas_cartao
+                WHERE compra_id = %s
+            """, (compra_id,))
+
+            faturas_relacionadas = cursor.fetchall()
+
+            fatura_ids = [
+                item["fatura_id"]
+                for item in faturas_relacionadas
+            ]
+
+            # Verifica se as faturas antigas já receberam pagamentos
+            if fatura_ids:
+
+                marcadores = ", ".join(
+                    ["%s"] * len(fatura_ids)
+                )
+
+                cursor.execute(f"""
+                    SELECT id
+                    FROM faturas
+                    WHERE id IN ({marcadores})
+                    FOR UPDATE
+                """, tuple(fatura_ids))
+
+                cursor.fetchall()
+
+                cursor.execute(f"""
+                    SELECT id
+                    FROM pagamentos_fatura
+                    WHERE fatura_id IN ({marcadores})
+                    LIMIT 1
+                """, tuple(fatura_ids))
+
+                pagamento = cursor.fetchone()
+
+                if pagamento is not None:
+                    raise ValueError(
+                        "Esta compra não pode ser editada porque "
+                        "uma das faturas relacionadas já possui pagamentos. "
+                        "Isso preserva o histórico financeiro."
+                    )
+
+            # Calcula as novas datas das parcelas
+            distribuicao = []
+
+            for numero in range(1, numero_parcelas + 1):
+
+                data_fechamento, data_vencimento, mes_referencia = (
+                    calcular_datas_fatura(
+                        data_compra,
+                        cartao["dia_fechamento"],
+                        cartao["dia_vencimento"],
+                        numero
+                    )
+                )
+
+                # Impede inserir a compra em uma fatura que já recebeu pagamento
+                cursor.execute("""
+                    SELECT pf.id
+                    FROM faturas f
+                    INNER JOIN pagamentos_fatura pf
+                        ON pf.fatura_id = f.id
+                    WHERE f.cartao_id = %s
+                    AND f.mes_referencia = %s
+                    LIMIT 1
+                """, (cartao_id, mes_referencia))
+
+                pagamento_destino = cursor.fetchone()
+
+                if pagamento_destino is not None:
+                    raise ValueError(
+                        "Uma das faturas do novo parcelamento já possui "
+                        "pagamentos. A edição não foi realizada."
+                    )
+
+                distribuicao.append({
+                    "numero": numero,
+                    "data_fechamento": data_fechamento,
+                    "data_vencimento": data_vencimento,
+                    "mes_referencia": mes_referencia
+                })
+
+            # Remove as parcelas antigas da compra
+            cursor.execute("""
+                DELETE FROM parcelas_cartao
+                WHERE compra_id = %s
+            """, (compra_id,))
+
+            # Exclui somente as faturas antigas que ficaram vazias
+            for fatura_id in fatura_ids:
+
+                cursor.execute("""
+                    SELECT COUNT(*) AS quantidade
+                    FROM parcelas_cartao
+                    WHERE fatura_id = %s
+                """, (fatura_id,))
+
+                resultado = cursor.fetchone()
+
+                if resultado["quantidade"] == 0:
+                    cursor.execute("""
+                        DELETE FROM faturas
+                        WHERE id = %s
+                    """, (fatura_id,))
+
+            # Atualiza os dados principais da compra
+            cursor.execute("""
+                UPDATE compras_cartao
+                SET
+                    cartao_id = %s,
+                    categoria_id = %s,
+                    descricao = %s,
+                    valor_total = %s,
+                    data_compra = %s,
+                    numero_parcelas = %s,
+                    observacoes = %s
+                WHERE id = %s
+            """, (
+                cartao_id,
+                categoria_id,
+                descricao,
+                valor_total,
+                data_compra,
+                numero_parcelas,
+                observacoes or None,
+                compra_id
+            ))
+
+            # Calcula o valor de cada parcela
+            valor_parcela = (
+                valor_total / Decimal(numero_parcelas)
+            ).quantize(
+                Decimal("0.01"),
+                rounding=ROUND_HALF_UP
+            )
+
+            # Cria novamente as parcelas nas faturas corretas
+            for item in distribuicao:
+
+                cursor.execute("""
+                    SELECT id
+                    FROM faturas
+                    WHERE cartao_id = %s
+                    AND mes_referencia = %s
+                    LIMIT 1
+                """, (cartao_id, item["mes_referencia"]))
+
+                fatura = cursor.fetchone()
+
+                if fatura is None:
+
+                    cursor.execute("""
+                        INSERT INTO faturas (
+                            cartao_id,
+                            mes_referencia,
+                            data_fechamento,
+                            data_vencimento
+                        )
+                        VALUES (%s, %s, %s, %s)
+                    """, (
+                        cartao_id,
+                        item["mes_referencia"],
+                        item["data_fechamento"],
+                        item["data_vencimento"]
+                    ))
+
+                    fatura_id = cursor.lastrowid
+
+                else:
+                    fatura_id = fatura["id"]
+
+                # Ajusta a última parcela para fechar o valor total
+                if item["numero"] == numero_parcelas:
+                    valor_atual = (
+                        valor_total
+                        - valor_parcela * (numero_parcelas - 1)
+                    )
+                else:
+                    valor_atual = valor_parcela
+
+                cursor.execute("""
+                    INSERT INTO parcelas_cartao (
+                        compra_id,
+                        fatura_id,
+                        numero_parcela,
+                        valor
+                    )
+                    VALUES (%s, %s, %s, %s)
+                """, (
+                    compra_id,
+                    fatura_id,
+                    item["numero"],
+                    valor_atual
+                ))
+
+            # Confirma todas as alterações
+            conexao.commit()
+
+            return redirect(
+                url_for("gerenciar_cartoes", compra_atualizada="1")
+            )
+
+    except (InvalidOperation, ValueError) as erro_validacao:
+
+        if conexao is not None and conexao.is_connected():
+            conexao.rollback()
+
+        erro = str(erro_validacao)
+
+    except Error as erro_banco:
+
+        print("Erro ao editar compra do cartão:", erro_banco)
+
+        if conexao is not None and conexao.is_connected():
+            conexao.rollback()
+
+        erro = "Não foi possível atualizar a compra."
+
+    finally:
+
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None and conexao.is_connected():
+            conexao.close()
+
+    # Se a compra não existir ou não puder ser carregada
+    if compra is None:
+        return redirect(
+            url_for(
+                "gerenciar_cartoes",
+                erro_edicao=erro or "A compra não foi encontrada."
+            )
+        )
+
+    # Preserva os dados digitados caso ocorra algum erro
+    if request.method == "POST":
+
+        compra["cartao_id_input"] = request.form.get(
+            "cartao_id", str(compra["cartao_id"])
+        )
+
+        compra["categoria_id_input"] = request.form.get(
+            "categoria_id", str(compra["categoria_id"])
+        )
+
+        compra["valor_input"] = request.form.get(
+            "valor_total", str(compra["valor_total"])
+        )
+
+        compra["data_input"] = request.form.get(
+            "data_compra", compra["data_compra"].isoformat()
+        )
+
+        compra["numero_parcelas_input"] = request.form.get(
+            "numero_parcelas", str(compra["numero_parcelas"])
+        )
+
+        compra["observacoes_input"] = request.form.get(
+            "observacoes", compra["observacoes"] or ""
+        )
+
+    else:
+
+        compra["cartao_id_input"] = str(compra["cartao_id"])
+        compra["categoria_id_input"] = str(compra["categoria_id"])
+        compra["valor_input"] = str(compra["valor_total"])
+        compra["data_input"] = compra["data_compra"].isoformat()
+        compra["numero_parcelas_input"] = str(compra["numero_parcelas"])
+        compra["observacoes_input"] = compra["observacoes"] or ""
+
+    return render_template(
+        "editar_compra_cartao.html",
+        compra=compra,
+        cartoes=cartoes,
+        categorias=categorias,
+        erro=erro
+    )
 
 
 # =====================================

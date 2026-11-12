@@ -629,16 +629,37 @@
 
                     </div>
 
-                    <form
-                        method="POST"
-                        action="{{ url_for('excluir_compra_cartao', compra_id=compra.id) }}"
-                        class="purchase-delete-form"
-                        onsubmit="return confirm('Tem certeza de que deseja excluir esta compra? As parcelas também serão removidas.');"
-                    >
-                        <button type="submit" class="purchase-delete-button">
-                            Excluir
-                        </button>
-                    </form>
+                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+
+    <!-- BOTÃO EDITAR -->
+    <a
+        href="{{ url_for('editar_compra_cartao', compra_id=compra.id) }}"
+        class="primary-button"
+        style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center; width: 76px; height: 34px; padding: 0; box-sizing: border-box;"
+    >
+        Editar
+    </a>
+
+    <!-- FORMULÁRIO DE EXCLUSÃO -->
+    <form
+        method="POST"
+        action="{{ url_for('excluir_compra_cartao', compra_id=compra.id) }}"
+        class="purchase-delete-form"
+        style="margin: 0; padding: 0; display: flex; align-items: center;"
+        onsubmit="return confirm('Tem certeza de que deseja excluir esta compra? As parcelas também serão removidas.');"
+    >
+
+        <button
+            type="submit"
+            class="primary-button"
+            style="background-color: #dc3545; border-color: #dc3545; color: white; display: inline-flex; align-items: center; justify-content: center; width: 76px; height: 34px; padding: 0; box-sizing: border-box;"
+        >
+            Excluir
+        </button>
+
+    </form>
+
+</div>
 
                 </article>
 
