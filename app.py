@@ -628,13 +628,21 @@ def gerenciar_receitas():
         )
 
 
-    if request.args.get("atualizado") == "1":
+    if request.args.get("excluido") == "1":
+
+        mensagem = "Receita excluída com sucesso!"
+
+    elif request.args.get("atualizado") == "1":
 
         mensagem = "Receita atualizada com sucesso!"
 
     elif request.args.get("salvo") == "1":
 
         mensagem = "Receita cadastrada com sucesso!"
+
+    elif request.args.get("erro_exclusao"):
+
+        erro = request.args.get("erro_exclusao")
 
     elif request.args.get("erro"):
 
@@ -836,6 +844,82 @@ def editar_receita(receita_id):
         receita=receita,
         erro=erro
     )
+
+# =====================================
+# EXCLUIR RECEITAS
+# =====================================
+
+@app.route("/receitas/<int:receita_id>/excluir", methods=["POST"])
+def excluir_receita(receita_id):
+
+    conexao = None
+    cursor = None
+
+    try:
+
+        # Conecta ao banco de dados
+        conexao = conectar()
+        cursor = conexao.cursor(dictionary=True)
+
+        # Verifica se a receita existe
+        cursor.execute("""
+            SELECT id
+            FROM receitas
+            WHERE id = %s
+            FOR UPDATE
+        """, (receita_id,))
+
+        receita = cursor.fetchone()
+
+        if receita is None:
+            raise ValueError("Receita não encontrada.")
+
+        # Exclui somente a receita selecionada
+        cursor.execute("""
+            DELETE FROM receitas
+            WHERE id = %s
+        """, (receita_id,))
+
+        # Confirma a exclusão
+        conexao.commit()
+
+        return redirect(
+            url_for("gerenciar_receitas", excluido="1")
+        )
+
+    except ValueError as erro_validacao:
+
+        if conexao is not None and conexao.is_connected():
+            conexao.rollback()
+
+        return redirect(
+            url_for(
+                "gerenciar_receitas",
+                erro_exclusao=str(erro_validacao)
+            )
+        )
+
+    except Error as erro_banco:
+
+        print("Erro ao excluir receita:", erro_banco)
+
+        if conexao is not None and conexao.is_connected():
+            conexao.rollback()
+
+        return redirect(
+            url_for(
+                "gerenciar_receitas",
+                erro_exclusao="Não foi possível excluir a receita."
+            )
+        )
+
+    finally:
+
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None and conexao.is_connected():
+            conexao.close()
 
 # =====================================
 # CADASTRO DE GASTOS ESSENCIAIS
@@ -2227,6 +2311,18 @@ def gerenciar_cartoes():
 
         # Mensagens da página
         
+    if request.args.get("cartao_atualizado") == "1":
+        mensagem = "Cartão atualizado com sucesso!"
+
+    elif request.args.get("erro_cartao_edicao"):
+        erro = request.args.get("erro_cartao_edicao")
+
+    elif request.args.get("cartao_excluido") == "1":
+        mensagem = "Cartão excluído com sucesso!"
+
+    elif request.args.get("erro_cartao_exclusao"):
+        erro = request.args.get("erro_cartao_exclusao")
+        
     if request.args.get("compra_atualizada") == "1":
 
         mensagem = "Compra atualizada com sucesso e parcelas recalculadas!"
@@ -2276,6 +2372,303 @@ def gerenciar_cartoes():
         mensagem=mensagem,
         erro=erro
     )
+    
+    
+    
+# =====================================
+# EDIÇÃO DE CARTÕES
+# =====================================
+
+@app.route("/cartoes/<int:cartao_id>/editar", methods=["GET", "POST"])
+def editar_cartao(cartao_id):
+
+    conexao = None
+    cursor = None
+    cartao = None
+    erro = None
+
+    try:
+
+        conexao = conectar()
+        cursor = conexao.cursor(dictionary=True)
+
+        # Busca o cartão selecionado
+        cursor.execute("""
+            SELECT
+                id,
+                nome,
+                bandeira,
+                ultimos_quatro,
+                limite,
+                dia_fechamento,
+                dia_vencimento,
+                ativo
+            FROM cartoes
+            WHERE id = %s
+        """, (cartao_id,))
+
+        cartao = cursor.fetchone()
+
+        if cartao is None:
+            raise ValueError("Cartão não encontrado.")
+
+        if request.method == "POST":
+
+            nome = request.form.get("nome", "").strip()
+            bandeira = request.form.get("bandeira", "")
+            ultimos_quatro = request.form.get(
+                "ultimos_quatro", ""
+            ).strip()
+            limite_texto = request.form.get("limite", "")
+            dia_fechamento_texto = request.form.get(
+                "dia_fechamento", ""
+            )
+            dia_vencimento_texto = request.form.get(
+                "dia_vencimento", ""
+            )
+            ativo_texto = request.form.get("ativo", "1")
+
+            if not nome:
+                raise ValueError("Informe o nome do cartão.")
+
+            bandeiras_validas = [
+                "Visa",
+                "Mastercard",
+                "Elo",
+                "American Express",
+                "Hipercard",
+                "Outra"
+            ]
+
+            if bandeira not in bandeiras_validas:
+                raise ValueError("Selecione uma bandeira válida.")
+
+            if len(ultimos_quatro) != 4 or not ultimos_quatro.isdigit():
+                raise ValueError("Informe exatamente quatro números.")
+
+            limite = converter_valor(limite_texto)
+
+            if limite <= 0:
+                raise ValueError("O limite precisa ser maior que zero.")
+
+            try:
+                dia_fechamento = int(dia_fechamento_texto)
+                dia_vencimento = int(dia_vencimento_texto)
+            except ValueError:
+                raise ValueError(
+                    "Informe os dias de fechamento e vencimento."
+                )
+
+            if not 1 <= dia_fechamento <= 31:
+                raise ValueError("O fechamento deve ser entre 1 e 31.")
+
+            if not 1 <= dia_vencimento <= 31:
+                raise ValueError("O vencimento deve ser entre 1 e 31.")
+
+            if ativo_texto not in ("0", "1"):
+                raise ValueError("Selecione um status válido.")
+
+            # Atualiza os dados do cartão
+            cursor.execute("""
+                UPDATE cartoes
+                SET
+                    nome = %s,
+                    bandeira = %s,
+                    ultimos_quatro = %s,
+                    limite = %s,
+                    dia_fechamento = %s,
+                    dia_vencimento = %s,
+                    ativo = %s
+                WHERE id = %s
+            """, (
+                nome,
+                bandeira,
+                ultimos_quatro,
+                limite,
+                dia_fechamento,
+                dia_vencimento,
+                ativo_texto == "1",
+                cartao_id
+            ))
+
+            conexao.commit()
+
+            return redirect(
+                url_for("gerenciar_cartoes", cartao_atualizado="1")
+            )
+
+    except (InvalidOperation, ValueError) as erro_validacao:
+
+        if conexao is not None and conexao.is_connected():
+            conexao.rollback()
+
+        erro = str(erro_validacao)
+
+    except Error as erro_banco:
+
+        print("Erro ao editar cartão:", erro_banco)
+
+        if conexao is not None and conexao.is_connected():
+            conexao.rollback()
+
+        erro = "Não foi possível atualizar o cartão."
+
+    finally:
+
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None and conexao.is_connected():
+            conexao.close()
+
+    if cartao is None:
+        return redirect(
+            url_for(
+                "gerenciar_cartoes",
+                erro_cartao_edicao=erro or "Cartão não encontrado."
+            )
+        )
+
+    # Preserva os campos digitados em caso de erro
+    if request.method == "POST":
+
+        cartao["nome_input"] = request.form.get("nome", "")
+        cartao["bandeira_input"] = request.form.get("bandeira", "")
+        cartao["ultimos_quatro_input"] = request.form.get(
+            "ultimos_quatro", ""
+        )
+        cartao["limite_input"] = request.form.get("limite", "")
+        cartao["dia_fechamento_input"] = request.form.get(
+            "dia_fechamento", ""
+        )
+        cartao["dia_vencimento_input"] = request.form.get(
+            "dia_vencimento", ""
+        )
+        cartao["ativo_input"] = request.form.get("ativo", "1")
+
+    else:
+
+        cartao["nome_input"] = cartao["nome"]
+        cartao["bandeira_input"] = cartao["bandeira"]
+        cartao["ultimos_quatro_input"] = cartao["ultimos_quatro"]
+        cartao["limite_input"] = str(cartao["limite"]).replace(".", ",")
+        cartao["dia_fechamento_input"] = str(cartao["dia_fechamento"])
+        cartao["dia_vencimento_input"] = str(cartao["dia_vencimento"])
+        cartao["ativo_input"] = "1" if cartao["ativo"] else "0"
+
+    return render_template(
+        "editar_cartao.html",
+        cartao=cartao,
+        erro=erro
+    )
+
+
+# =====================================
+# EXCLUSÃO DE CARTÕES
+# =====================================
+
+@app.route("/cartoes/<int:cartao_id>/excluir", methods=["POST"])
+def excluir_cartao(cartao_id):
+
+    conexao = None
+    cursor = None
+
+    try:
+
+        conexao = conectar()
+        cursor = conexao.cursor(dictionary=True)
+
+        # Verifica se o cartão existe
+        cursor.execute("""
+            SELECT id, nome
+            FROM cartoes
+            WHERE id = %s
+            FOR UPDATE
+        """, (cartao_id,))
+
+        cartao = cursor.fetchone()
+
+        if cartao is None:
+            raise ValueError("Cartão não encontrado.")
+
+        # Verifica se existem compras vinculadas
+        cursor.execute("""
+            SELECT id
+            FROM compras_cartao
+            WHERE cartao_id = %s
+            LIMIT 1
+        """, (cartao_id,))
+
+        compra = cursor.fetchone()
+
+        if compra is not None:
+            raise ValueError(
+                "Este cartão possui compras registradas. "
+                "Para preservar seu histórico financeiro, "
+                "não é possível excluí-lo. Você pode marcá-lo como inativo."
+            )
+
+        # Verifica se existem faturas vinculadas
+        cursor.execute("""
+            SELECT id
+            FROM faturas
+            WHERE cartao_id = %s
+            LIMIT 1
+        """, (cartao_id,))
+
+        fatura = cursor.fetchone()
+
+        if fatura is not None:
+            raise ValueError(
+                "Este cartão possui faturas registradas e não pode ser excluído."
+            )
+
+        # Exclui o cartão sem histórico vinculado
+        cursor.execute("""
+            DELETE FROM cartoes
+            WHERE id = %s
+        """, (cartao_id,))
+
+        conexao.commit()
+
+        return redirect(
+            url_for("gerenciar_cartoes", cartao_excluido="1")
+        )
+
+    except ValueError as erro_validacao:
+
+        if conexao is not None and conexao.is_connected():
+            conexao.rollback()
+
+        return redirect(
+            url_for(
+                "gerenciar_cartoes",
+                erro_cartao_exclusao=str(erro_validacao)
+            )
+        )
+
+    except Error as erro_banco:
+
+        print("Erro ao excluir cartão:", erro_banco)
+
+        if conexao is not None and conexao.is_connected():
+            conexao.rollback()
+
+        return redirect(
+            url_for(
+                "gerenciar_cartoes",
+                erro_cartao_exclusao="Não foi possível excluir o cartão."
+            )
+        )
+
+    finally:
+
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None and conexao.is_connected():
+            conexao.close()
+
 
 # =====================================
 # CADASTRO DE COMPRAS NO CARTÃO

@@ -1019,6 +1019,7 @@
                         <th>Fechamento</th>
                         <th>Vencimento</th>
                         <th>Status</th>
+                        <th>Ações</th>
                     </tr>
                 </thead>
 
@@ -1042,10 +1043,41 @@
                             <td>Dia {{ cartao.dia_vencimento }}</td>
 
                             <td>
-                                <span class="type-badge">
-                                    {{ 'Ativo' if cartao.ativo else 'Inativo' }}
-                                </span>
-                            </td>
+    <span class="type-badge">
+        {{ 'Ativo' if cartao.ativo else 'Inativo' }}
+    </span>
+</td>
+
+<td>
+    <div style="display: flex; align-items: center; gap: 8px;">
+
+        <!-- BOTÃO EDITAR -->
+        <a
+            href="{{ url_for('editar_cartao', cartao_id=cartao.id) }}"
+            class="primary-button"
+            style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center;"
+        >
+            Editar
+        </a>
+
+        <!-- BOTÃO EXCLUIR -->
+        <form
+            method="POST"
+            action="{{ url_for('excluir_cartao', cartao_id=cartao.id) }}"
+            onsubmit="return confirm('Tem certeza que deseja excluir este cartão?');"
+            style="margin: 0;"
+        >
+            <button
+                type="submit"
+                class="primary-button"
+                style="background: #dc3545; border: 1px solid #dc3545; cursor: pointer;"
+            >
+                Excluir
+            </button>
+        </form>
+
+    </div>
+</td>
                         </tr>
 
                     {% endfor %}

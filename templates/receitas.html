@@ -285,14 +285,33 @@
                                     </td>
 
                                     <td>
-                                       <a
-                                            href="{{ url_for('editar_receita', receita_id=receita.id) }}"
-                                            class="primary-button"
-                                            style="text-decoration: none;"
-                                        >
-                                            Editar
-                                        </a>
-                                    </td>
+    <div style="display: flex; align-items: center; gap: 8px;">
+
+        <a
+            href="{{ url_for('editar_receita', receita_id=receita.id) }}"
+            class="primary-button"
+            style="text-decoration: none;"
+        >
+            Editar
+        </a>
+
+        <form
+            method="POST"
+            action="{{ url_for('excluir_receita', receita_id=receita.id) }}"
+            onsubmit="return confirm('Tem certeza que deseja excluir esta receita?');"
+            style="margin: 0;"
+        >
+            <button
+                type="submit"
+                class="primary-button"
+                style="background: #dc3545; border: 1px solid #dc3545; cursor: pointer;"
+            >
+                Excluir
+            </button>
+        </form>
+
+    </div>
+</td>
 
                                 </tr>
 

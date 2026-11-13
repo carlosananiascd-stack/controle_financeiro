@@ -1,0 +1,260 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Editar cartão - Meu Financeiro</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <!-- MENU LATERAL -->
+    <aside class="sidebar">
+
+        <div class="brand">
+            <div class="brand-icon">MF</div>
+
+            <div>
+                <h2>Meu Financeiro</h2>
+                <span>CONTROLE PESSOAL</span>
+            </div>
+        </div>
+
+        <p class="menu-title">MENU PRINCIPAL</p>
+
+        <nav class="menu">
+
+            <a href="/" class="menu-item">
+                <span>▦</span> Visão geral
+            </a>
+
+            <a href="/receitas" class="menu-item">
+                <span>↗</span> Salário e receitas
+            </a>
+
+            <a href="/gastos-essenciais" class="menu-item">
+                <span>⌂</span> Gastos essenciais
+            </a>
+
+            <a href="/gastos-nao-essenciais" class="menu-item">
+                <span>◇</span> Gastos não essenciais
+            </a>
+
+            <a href="/cartoes" class="menu-item active">
+                <span>▣</span> Cartões de crédito
+            </a>
+
+            <a href="/relatorios" class="menu-item">
+                <span>▤</span> Relatórios
+            </a>
+
+        </nav>
+
+        <div class="sidebar-bottom">
+            <strong>Controle financeiro</strong>
+            <p>Organize seu dinheiro e acompanhe sua evolução.</p>
+        </div>
+
+    </aside>
+
+    <!-- CONTEÚDO PRINCIPAL -->
+    <main class="main-content">
+
+        <header class="topbar">
+
+            <div>
+                <span class="eyebrow">GESTÃO DE CARTÕES</span>
+                <h1>Editar cartão</h1>
+                <p>Atualize as informações do seu cartão de crédito.</p>
+            </div>
+
+            <a href="{{ url_for('gerenciar_cartoes') }}"
+               class="month-label">
+                ← Voltar aos cartões
+            </a>
+
+        </header>
+
+        {% if erro %}
+            <div class="alert error-alert">
+                {{ erro }}
+            </div>
+        {% endif %}
+
+        <section class="panel form-panel">
+
+            <div class="panel-header">
+                <h3>Dados do cartão</h3>
+                <p>Altere as informações desejadas.</p>
+            </div>
+
+            <form method="POST" class="income-form">
+
+                <div class="form-grid">
+
+                    <div class="form-field">
+                        <label for="nome">Nome do cartão</label>
+
+                        <input
+                            type="text"
+                            id="nome"
+                            name="nome"
+                            maxlength="100"
+                            value="{{ cartao.nome_input }}"
+                            required
+                        >
+                    </div>
+
+                    <div class="form-field">
+                        <label for="bandeira">Bandeira</label>
+
+                        <select id="bandeira"
+                                name="bandeira"
+                                required>
+
+                            <option value="">Selecione</option>
+
+                            {% for bandeira in [
+                                "Visa",
+                                "Mastercard",
+                                "Elo",
+                                "American Express",
+                                "Hipercard",
+                                "Outra"
+                            ] %}
+
+                                <option
+                                    value="{{ bandeira }}"
+                                    {% if cartao.bandeira_input == bandeira %}
+                                        selected
+                                    {% endif %}
+                                >
+                                    {{ bandeira }}
+                                </option>
+
+                            {% endfor %}
+
+                        </select>
+                    </div>
+
+                    <div class="form-field">
+                        <label for="ultimos_quatro">
+                            Últimos quatro dígitos
+                        </label>
+
+                        <input
+                            type="text"
+                            id="ultimos_quatro"
+                            name="ultimos_quatro"
+                            maxlength="4"
+                            minlength="4"
+                            pattern="[0-9]{4}"
+                            inputmode="numeric"
+                            value="{{ cartao.ultimos_quatro_input }}"
+                            required
+                        >
+                    </div>
+
+                    <div class="form-field">
+                        <label for="limite">Limite do cartão (R$)</label>
+
+                        <input
+                            type="text"
+                            id="limite"
+                            name="limite"
+                            inputmode="decimal"
+                            value="{{ cartao.limite_input }}"
+                            required
+                        >
+                    </div>
+
+                    <div class="form-field">
+                        <label for="dia_fechamento">
+                            Dia de fechamento
+                        </label>
+
+                        <input
+                            type="number"
+                            id="dia_fechamento"
+                            name="dia_fechamento"
+                            min="1"
+                            max="31"
+                            value="{{ cartao.dia_fechamento_input }}"
+                            required
+                        >
+                    </div>
+
+                    <div class="form-field">
+                        <label for="dia_vencimento">
+                            Dia de vencimento
+                        </label>
+
+                        <input
+                            type="number"
+                            id="dia_vencimento"
+                            name="dia_vencimento"
+                            min="1"
+                            max="31"
+                            value="{{ cartao.dia_vencimento_input }}"
+                            required
+                        >
+                    </div>
+
+                    <div class="form-field">
+                        <label for="ativo">Situação do cartão</label>
+
+                        <select id="ativo" name="ativo" required>
+
+                            <option value="1"
+                                {% if cartao.ativo_input == "1" %}
+                                    selected
+                                {% endif %}
+                            >
+                                Ativo
+                            </option>
+
+                            <option value="0"
+                                {% if cartao.ativo_input == "0" %}
+                                    selected
+                                {% endif %}
+                            >
+                                Inativo
+                            </option>
+
+                        </select>
+                    </div>
+
+                </div>
+
+                <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+
+                    <button type="submit" class="primary-button">
+                        Salvar alterações
+                    </button>
+
+                    <a
+                        href="{{ url_for('gerenciar_cartoes') }}"
+                        class="primary-button"
+                        style="text-decoration: none; background: #6c757d;"
+                    >
+                        Cancelar
+                    </a>
+
+                </div>
+
+            </form>
+
+        </section>
+
+    </main>
+
+</div>
+
+</body>
+</html>
