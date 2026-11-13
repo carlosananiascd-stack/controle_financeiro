@@ -148,11 +148,23 @@
 
         </div>
 
+            <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+
         <button type="submit" class="primary-button">
             Consultar relatório
         </button>
 
-    </form>
+        <a
+            href="{{ url_for('exportar_relatorio_excel', mes=mes_selecionado, ano=ano_selecionado) }}"
+            class="primary-button"
+            style="text-decoration: none;"
+        >
+            ↓ Exportar para Excel
+        </a>
+
+    </div>
+
+</form>
 
 </section>
 

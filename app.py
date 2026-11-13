@@ -7,10 +7,13 @@ from flask import (
     render_template,
     request,
     redirect,
-    url_for
+    url_for,
+    send_file
 )
 
 from database import conectar
+
+from excel_export import gerar_planilha_financeira
 
 from datetime import date
 
@@ -3775,6 +3778,239 @@ def relatorios():
 
         erro=erro
     )
+
+
+# =====================================
+# EXPORTAR RELATÓRIO PARA EXCEL
+# =====================================
+
+@app.route("/relatorios/exportar-excel")
+def exportar_relatorio_excel():
+
+    # Identifica o mês e o ano selecionados
+    hoje = date.today()
+
+    mes_selecionado = request.args.get(
+        "mes",
+        default=hoje.month,
+        type=int
+    )
+
+    ano_selecionado = request.args.get(
+        "ano",
+        default=hoje.year,
+        type=int
+    )
+
+    # Valida os filtros
+    if mes_selecionado < 1 or mes_selecionado > 12:
+        mes_selecionado = hoje.month
+
+    if ano_selecionado < 2000 or ano_selecionado > 2100:
+        ano_selecionado = hoje.year
+
+    # Define o período consultado
+    inicio_mes = date(
+        ano_selecionado,
+        mes_selecionado,
+        1
+    )
+
+    if mes_selecionado == 12:
+        proximo_mes = date(ano_selecionado + 1, 1, 1)
+    else:
+        proximo_mes = date(
+            ano_selecionado,
+            mes_selecionado + 1,
+            1
+        )
+
+    conexao = None
+    cursor = None
+    movimentacoes = []
+
+    try:
+
+        # Conecta ao banco de dados
+        conexao = conectar()
+        cursor = conexao.cursor(dictionary=True)
+
+        # Consulta receitas, despesas e parcelas dos cartões
+        cursor.execute("""
+            SELECT
+                r.data_recebimento AS data,
+                'Receita' AS movimento,
+                r.descricao,
+                'Receita' AS categoria,
+                'Receita' AS classificacao,
+                r.valor,
+                'Receita' AS origem,
+
+                CASE r.tipo
+                    WHEN 'SALARIO' THEN 'Salário'
+                    WHEN 'RENDA_EXTRA' THEN 'Renda extra'
+                    ELSE 'Outra receita'
+                END AS referencia,
+
+                r.observacoes
+
+            FROM receitas r
+
+            WHERE r.data_recebimento >= %s
+            AND r.data_recebimento < %s
+
+            UNION ALL
+
+            SELECT
+                d.data_despesa AS data,
+                'Despesa' AS movimento,
+                d.descricao,
+                c.nome AS categoria,
+
+                CASE c.tipo
+                    WHEN 'ESSENCIAL' THEN 'Essencial'
+                    ELSE 'Não essencial'
+                END AS classificacao,
+
+                d.valor,
+                'Despesa' AS origem,
+
+                CASE d.forma_pagamento
+                    WHEN 'PIX' THEN 'PIX'
+                    WHEN 'DEBITO' THEN 'Cartão de débito'
+                    WHEN 'DINHEIRO' THEN 'Dinheiro'
+                    WHEN 'TRANSFERENCIA' THEN 'Transferência'
+                    WHEN 'BOLETO' THEN 'Boleto'
+                    ELSE 'Outro'
+                END AS referencia,
+
+                d.observacoes
+
+            FROM despesas d
+
+            INNER JOIN categorias c
+                ON c.id = d.categoria_id
+
+            WHERE d.data_despesa >= %s
+            AND d.data_despesa < %s
+
+            UNION ALL
+
+            SELECT
+                f.mes_referencia AS data,
+                'Despesa' AS movimento,
+
+                CONCAT(
+                    cc.descricao,
+                    ' - parcela ',
+                    pc.numero_parcela,
+                    '/',
+                    cc.numero_parcelas
+                ) AS descricao,
+
+                cat.nome AS categoria,
+
+                CASE cat.tipo
+                    WHEN 'ESSENCIAL' THEN 'Essencial'
+                    ELSE 'Não essencial'
+                END AS classificacao,
+
+                pc.valor,
+                'Cartão de crédito' AS origem,
+
+                CONCAT(
+                    cart.nome,
+                    ' - ',
+                    cart.bandeira,
+                    ' final ',
+                    cart.ultimos_quatro
+                ) AS referencia,
+
+                cc.observacoes
+
+            FROM parcelas_cartao pc
+
+            INNER JOIN faturas f
+                ON f.id = pc.fatura_id
+
+            INNER JOIN compras_cartao cc
+                ON cc.id = pc.compra_id
+
+            INNER JOIN categorias cat
+                ON cat.id = cc.categoria_id
+
+            INNER JOIN cartoes cart
+                ON cart.id = cc.cartao_id
+
+            WHERE f.mes_referencia >= %s
+            AND f.mes_referencia < %s
+
+            ORDER BY data ASC, descricao ASC
+
+        """, (
+            inicio_mes,
+            proximo_mes,
+            inicio_mes,
+            proximo_mes,
+            inicio_mes,
+            proximo_mes
+        ))
+
+        movimentacoes = cursor.fetchall()
+
+    except Error as erro_banco:
+
+        print("Erro ao exportar relatório:", erro_banco)
+
+        return (
+            "Não foi possível gerar o relatório. "
+            "Verifique a conexão com o banco de dados.",
+            500
+        )
+
+    finally:
+
+        # Fecha o cursor e a conexão
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None and conexao.is_connected():
+            conexao.close()
+
+    # Identifica o nome do mês
+    nomes_meses = [
+        "Janeiro", "Fevereiro", "Março",
+        "Abril", "Maio", "Junho",
+        "Julho", "Agosto", "Setembro",
+        "Outubro", "Novembro", "Dezembro"
+    ]
+
+    periodo = (
+        f"{nomes_meses[mes_selecionado - 1]} "
+        f"de {ano_selecionado}"
+    )
+
+    # Gera a planilha Excel
+    arquivo = gerar_planilha_financeira(
+        movimentacoes,
+        periodo
+    )
+
+    # Envia o arquivo para download
+    return send_file(
+        arquivo,
+        as_attachment=True,
+        download_name=(
+            f"relatorio_financeiro_"
+            f"{ano_selecionado}_"
+            f"{mes_selecionado:02d}.xlsx"
+        ),
+        mimetype=(
+            "application/vnd.openxmlformats-officedocument."
+            "spreadsheetml.sheet"
+        )
+    )
+
 
 # =====================================
 # INICIA O SERVIDOR
