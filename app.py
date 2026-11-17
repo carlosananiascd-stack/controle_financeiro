@@ -1734,6 +1734,15 @@ def gerenciar_cartoes():
 
     mensagem = None
     erro = None
+    
+    # Filtros do histórico de compras
+    filtro_cartao = request.args.get("filtro_cartao", "").strip()
+    filtro_data_inicial = request.args.get("data_inicial", "").strip()
+    filtro_data_final = request.args.get("data_final", "").strip()
+
+    filtro_cartao_id = None
+    filtro_data_inicial_obj = None
+    filtro_data_final_obj = None
 
     # Processa o formulário quando enviado
     if request.method == "POST":
@@ -1891,8 +1900,78 @@ def gerenciar_cartoes():
 
         cartoes = cursor.fetchall()
         
-                # Consulta as últimas compras realizadas nos cartões
-        cursor.execute("""
+                        # Valida os filtros selecionados
+        try:
+
+            if filtro_cartao:
+
+                if not filtro_cartao.isdigit():
+                    raise ValueError("Selecione um cartão válido.")
+
+                filtro_cartao_id = int(filtro_cartao)
+
+                ids_cartoes = {
+                    int(cartao["id"]) for cartao in cartoes
+                }
+
+                if filtro_cartao_id not in ids_cartoes:
+                    raise ValueError("O cartão selecionado não existe.")
+
+            if filtro_data_inicial:
+                try:
+                    filtro_data_inicial_obj = date.fromisoformat(
+                        filtro_data_inicial
+                    )
+                except ValueError:
+                    raise ValueError("Informe uma data inicial válida.")
+
+            if filtro_data_final:
+                try:
+                    filtro_data_final_obj = date.fromisoformat(
+                        filtro_data_final
+                    )
+                except ValueError:
+                    raise ValueError("Informe uma data final válida.")
+
+            if (
+                filtro_data_inicial_obj
+                and filtro_data_final_obj
+                and filtro_data_inicial_obj > filtro_data_final_obj
+            ):
+                raise ValueError(
+                    "A data inicial não pode ser posterior à data final."
+                )
+
+        except ValueError as erro_filtro:
+
+            erro = str(erro_filtro)
+            filtro_cartao_id = None
+            filtro_data_inicial_obj = None
+            filtro_data_final_obj = None
+
+        # Monta as condições da pesquisa
+        condicoes_compras = []
+        parametros_compras = []
+
+        if filtro_cartao_id is not None:
+            condicoes_compras.append("cc.cartao_id = %s")
+            parametros_compras.append(filtro_cartao_id)
+
+        if filtro_data_inicial_obj is not None:
+            condicoes_compras.append("cc.data_compra >= %s")
+            parametros_compras.append(filtro_data_inicial_obj)
+
+        if filtro_data_final_obj is not None:
+            condicoes_compras.append("cc.data_compra <= %s")
+            parametros_compras.append(filtro_data_final_obj)
+
+        where_compras = ""
+
+        if condicoes_compras:
+            where_compras = "WHERE " + " AND ".join(condicoes_compras)
+
+        # Consulta as compras conforme os filtros
+        cursor.execute(f"""
             SELECT
                 cc.id,
                 cc.descricao,
@@ -1913,10 +1992,12 @@ def gerenciar_cartoes():
             INNER JOIN categorias cat
                 ON cat.id = cc.categoria_id
 
+            {where_compras}
+
             ORDER BY cc.data_compra DESC, cc.id DESC
 
             LIMIT 50
-        """)
+        """, tuple(parametros_compras))
 
         compras = cursor.fetchall()
         
@@ -2369,6 +2450,9 @@ def gerenciar_cartoes():
         compras=compras,
         faturas=faturas,
         hoje=date.today().isoformat(),
+        filtro_cartao=filtro_cartao,
+        filtro_data_inicial=filtro_data_inicial,
+        filtro_data_final=filtro_data_final,
         mensagem=mensagem,
         erro=erro
     )

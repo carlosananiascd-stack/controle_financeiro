@@ -570,6 +570,83 @@
 
     </div>
 
+
+    <!-- FILTROS DO HISTÓRICO DE COMPRAS -->
+<form
+    method="GET"
+    action="{{ url_for('gerenciar_cartoes') }}"
+    class="purchase-form"
+    style="margin: 20px 0;"
+>
+
+    <div class="purchase-field">
+        <label for="filtro_cartao">Filtrar por cartão</label>
+
+        <select id="filtro_cartao" name="filtro_cartao">
+
+            <option value="">Todos os cartões</option>
+
+            {% for cartao in cartoes %}
+
+                <option
+                    value="{{ cartao.id }}"
+                    {% if filtro_cartao == (cartao.id|string) %}
+                        selected
+                    {% endif %}
+                >
+                    {{ cartao.nome }} - {{ cartao.bandeira }}
+                    (final {{ cartao.ultimos_quatro }})
+                </option>
+
+            {% endfor %}
+
+        </select>
+    </div>
+
+    <div class="purchase-field">
+        <label for="data_inicial">Data inicial</label>
+
+        <input
+            type="date"
+            id="data_inicial"
+            name="data_inicial"
+            value="{{ filtro_data_inicial }}"
+        >
+    </div>
+
+    <div class="purchase-field">
+        <label for="data_final">Data final</label>
+
+        <input
+            type="date"
+            id="data_final"
+            name="data_final"
+            value="{{ filtro_data_final }}"
+        >
+    </div>
+
+    <div class="purchase-field">
+        <label>Pesquisar</label>
+
+        <button type="submit" class="primary-button">
+            Filtrar compras
+        </button>
+    </div>
+
+    <div class="purchase-field">
+        <label>Limpar pesquisa</label>
+
+        <a
+            href="{{ url_for('gerenciar_cartoes') }}"
+            class="primary-button"
+            style="text-decoration: none; text-align: center; background: #6c757d;"
+        >
+            Limpar filtros
+        </a>
+    </div>
+
+</form>
+
     {% if compras %}
 
         <div class="purchase-history-list">
@@ -675,16 +752,28 @@
                 +
             </div>
 
-            <h4>Nenhuma compra registrada</h4>
+            {% if filtro_cartao or filtro_data_inicial or filtro_data_final %}
 
-            <p>
-                Suas compras cadastradas aparecerão aqui,
-                organizadas por cartão e categoria.
-            </p>
+    <h4>Nenhuma compra encontrada</h4>
 
-        </div>
+    <p>
+        Não existem compras para os filtros selecionados.
+    </p>
 
-    {% endif %}
+{% else %}
+
+    <h4>Nenhuma compra registrada</h4>
+
+    <p>
+        Suas compras cadastradas aparecerão aqui,
+        organizadas por cartão e categoria.
+    </p>
+
+{% endif %}
+
+</div>
+
+{% endif %}
 
 </section>
 
