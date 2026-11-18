@@ -3715,6 +3715,428 @@ def excluir_compra_cartao(compra_id):
         if conexao is not None and conexao.is_connected():
             conexao.close()
 
+
+# =====================================
+# ORÇAMENTO MENSAL POR CATEGORIA
+# =====================================
+
+@app.route("/orcamentos", methods=["GET", "POST"])
+def gerenciar_orcamentos():
+
+    hoje = date.today()
+
+    # Identifica o mês e o ano selecionados
+    mes_selecionado = request.values.get(
+        "mes",
+        default=hoje.month,
+        type=int
+    )
+
+    ano_selecionado = request.values.get(
+        "ano",
+        default=hoje.year,
+        type=int
+    )
+
+    # Valida os filtros
+    if mes_selecionado < 1 or mes_selecionado > 12:
+        mes_selecionado = hoje.month
+
+    if ano_selecionado < 2000 or ano_selecionado > 2100:
+        ano_selecionado = hoje.year
+
+    # Define o período do orçamento
+    inicio_mes = date(
+        ano_selecionado,
+        mes_selecionado,
+        1
+    )
+
+    if mes_selecionado == 12:
+        proximo_mes = date(ano_selecionado + 1, 1, 1)
+    else:
+        proximo_mes = date(
+            ano_selecionado,
+            mes_selecionado + 1,
+            1
+        )
+
+    # Lista de meses
+    meses = [
+        (1, "Janeiro"),
+        (2, "Fevereiro"),
+        (3, "Março"),
+        (4, "Abril"),
+        (5, "Maio"),
+        (6, "Junho"),
+        (7, "Julho"),
+        (8, "Agosto"),
+        (9, "Setembro"),
+        (10, "Outubro"),
+        (11, "Novembro"),
+        (12, "Dezembro")
+    ]
+
+    # Lista de anos disponíveis
+    anos = list(range(hoje.year - 5, hoje.year + 2))
+
+    if ano_selecionado not in anos:
+        anos.append(ano_selecionado)
+        anos.sort()
+
+    mensagem = None
+    erro = None
+
+    if request.args.get("salvo") == "1":
+        mensagem = "Orçamento salvo com sucesso!"
+
+    # =====================================
+    # SALVAR OU ATUALIZAR ORÇAMENTO
+    # =====================================
+
+    if request.method == "POST":
+
+        conexao = None
+        cursor = None
+
+        try:
+
+            categoria_id = request.form.get(
+                "categoria_id",
+                type=int
+            )
+
+            valor_texto = request.form.get(
+                "valor_orcado",
+                ""
+            ).strip()
+
+            if not categoria_id:
+                raise ValueError("Selecione uma categoria.")
+
+            if not valor_texto:
+                raise ValueError("Informe o valor do orçamento.")
+
+            valor = converter_valor(valor_texto)
+
+            if valor <= Decimal("0.00"):
+                raise ValueError(
+                    "O orçamento precisa ser maior que zero."
+                )
+
+            conexao = conectar()
+            cursor = conexao.cursor(dictionary=True)
+
+            # Verifica se a categoria existe e está ativa
+            cursor.execute("""
+                SELECT id
+                FROM categorias
+                WHERE id = %s
+                AND ativa = TRUE
+                AND tipo IN (
+                    'ESSENCIAL',
+                    'NAO_ESSENCIAL'
+                )
+            """, (categoria_id,))
+
+            categoria = cursor.fetchone()
+
+            if categoria is None:
+                raise ValueError(
+                    "A categoria selecionada não está disponível."
+                )
+
+            # Insere o orçamento ou atualiza o valor existente
+            cursor.execute("""
+                INSERT INTO orcamentos_categoria (
+                    categoria_id,
+                    mes_referencia,
+                    valor_orcado
+                )
+                VALUES (%s, %s, %s)
+
+                ON DUPLICATE KEY UPDATE
+                    valor_orcado = %s
+
+            """, (
+                categoria_id,
+                inicio_mes,
+                valor,
+                valor
+            ))
+
+            conexao.commit()
+
+            return redirect(
+                url_for(
+                    "gerenciar_orcamentos",
+                    mes=mes_selecionado,
+                    ano=ano_selecionado,
+                    salvo="1"
+                )
+            )
+
+        except (InvalidOperation, ValueError) as erro_validacao:
+
+            erro = str(erro_validacao)
+
+        except Error as erro_banco:
+
+            print("Erro ao salvar orçamento:", erro_banco)
+
+            erro = (
+                "Não foi possível salvar o orçamento. "
+                "Verifique o banco de dados."
+            )
+
+        finally:
+
+            if cursor is not None:
+                cursor.close()
+
+            if conexao is not None and conexao.is_connected():
+                conexao.close()
+
+    # =====================================
+    # CONSULTAR CATEGORIAS E ORÇAMENTOS
+    # =====================================
+
+    conexao = None
+    cursor = None
+
+    categorias = []
+    orcamentos = []
+
+    gastos_por_categoria = {}
+
+    total_orcado = Decimal("0.00")
+    total_gasto = Decimal("0.00")
+    total_disponivel = Decimal("0.00")
+
+    try:
+
+        conexao = conectar()
+        cursor = conexao.cursor(dictionary=True)
+
+        # Busca as categorias disponíveis
+        cursor.execute("""
+            SELECT
+                id,
+                nome,
+                tipo
+            FROM categorias
+            WHERE ativa = TRUE
+            ORDER BY tipo, nome
+        """)
+
+        categorias = cursor.fetchall()
+
+        # Busca os orçamentos do mês selecionado
+        cursor.execute("""
+            SELECT
+                oc.id,
+                oc.categoria_id,
+                c.nome AS categoria,
+                c.tipo,
+                oc.valor_orcado
+
+            FROM orcamentos_categoria oc
+
+            INNER JOIN categorias c
+                ON c.id = oc.categoria_id
+
+            WHERE oc.mes_referencia = %s
+
+            ORDER BY c.tipo, c.nome
+
+        """, (inicio_mes,))
+
+        orcamentos = cursor.fetchall()
+
+        # =====================================
+        # CONSULTAR DESPESAS DO MÊS
+        # INCLUINDO PARCELAS DOS CARTÕES
+        # =====================================
+
+        cursor.execute("""
+            SELECT
+                movimentacoes.categoria_id,
+                SUM(movimentacoes.valor) AS total_gasto
+
+            FROM (
+
+                SELECT
+                    d.categoria_id,
+                    d.valor
+
+                FROM despesas d
+
+                WHERE d.data_despesa >= %s
+                AND d.data_despesa < %s
+
+                UNION ALL
+
+                SELECT
+                    cc.categoria_id,
+                    pc.valor
+
+                FROM parcelas_cartao pc
+
+                INNER JOIN faturas f
+                    ON f.id = pc.fatura_id
+
+                INNER JOIN compras_cartao cc
+                    ON cc.id = pc.compra_id
+
+                WHERE f.mes_referencia >= %s
+                AND f.mes_referencia < %s
+
+            ) AS movimentacoes
+
+            GROUP BY movimentacoes.categoria_id
+
+        """, (
+            inicio_mes,
+            proximo_mes,
+            inicio_mes,
+            proximo_mes
+        ))
+
+        resultado_gastos = cursor.fetchall()
+
+        # Organiza os gastos por categoria
+        gastos_por_categoria = {
+            item["categoria_id"]: item["total_gasto"]
+            for item in resultado_gastos
+        }
+
+        # =====================================
+        # CALCULAR OS RESULTADOS DOS ORÇAMENTOS
+        # =====================================
+
+        for orcamento in orcamentos:
+
+            valor = Decimal(
+                str(orcamento["valor_orcado"] or 0)
+            )
+
+            gasto = Decimal(
+                str(
+                    gastos_por_categoria.get(
+                        orcamento["categoria_id"],
+                        0
+                    ) or 0
+                )
+            )
+
+            restante = valor - gasto
+
+            if valor > 0:
+                percentual = (
+                    gasto / valor
+                ) * Decimal("100")
+            else:
+                percentual = Decimal("0.00")
+
+            orcamento["valor_orcado_formatado"] = (
+                formatar_moeda(valor)
+            )
+
+            orcamento["total_gasto_formatado"] = (
+                formatar_moeda(gasto)
+            )
+
+            orcamento["restante_formatado"] = (
+                formatar_moeda(restante)
+            )
+
+            orcamento["percentual_utilizado"] = float(
+                percentual
+            )
+
+            orcamento["percentual_formatado"] = (
+                f"{percentual:.1f}".replace(".", ",")
+            )
+
+            orcamento["largura_barra"] = min(
+                float(percentual),
+                100.0
+            )
+
+            if percentual >= Decimal("100"):
+                orcamento["classe_progresso"] = "excedido"
+
+            elif percentual >= Decimal("80"):
+                orcamento["classe_progresso"] = "atencao"
+
+            else:
+                orcamento["classe_progresso"] = "normal"
+
+            orcamento["tipo_label"] = (
+                "Essencial"
+                if orcamento["tipo"] == "ESSENCIAL"
+                else "Não essencial"
+            )
+
+            total_orcado += valor
+            total_gasto += gasto
+
+        total_disponivel = total_orcado - total_gasto
+
+    except Error as erro_banco:
+
+        print("Erro ao consultar orçamentos:", erro_banco)
+
+        erro = erro or (
+            "Não foi possível carregar os orçamentos."
+        )
+
+    finally:
+
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None and conexao.is_connected():
+            conexao.close()
+
+    # Calcula o percentual geral
+    if total_orcado > 0:
+        percentual_total = float(
+            (total_gasto / total_orcado) * Decimal("100")
+        )
+    else:
+        percentual_total = 0.0
+
+    return render_template(
+        "orcamentos.html",
+
+        categorias=categorias,
+        orcamentos=orcamentos,
+
+        meses=meses,
+        anos=anos,
+
+        mes_selecionado=mes_selecionado,
+        ano_selecionado=ano_selecionado,
+
+        total_orcado_formatado=formatar_moeda(
+            total_orcado
+        ),
+
+        total_gasto_formatado=formatar_moeda(
+            total_gasto
+        ),
+
+        total_disponivel_formatado=formatar_moeda(
+            total_disponivel
+        ),
+
+        percentual_total=percentual_total,
+
+        mensagem=mensagem,
+        erro=erro
+    )
+
 # =====================================
 # RELATÓRIOS FINANCEIROS
 # =====================================

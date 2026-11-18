@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Orçamentos - Meu Financeiro</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='css/style.css') }}">
+
+    <style>
+        .budget-filter {
+            display: flex;
+            gap: 12px;
+            align-items: end;
+            flex-wrap: wrap;
+        }
+
+        .budget-filter .form-field {
+            min-width: 150px;
+        }
+
+        .budget-summary-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 18px;
+            margin-bottom: 22px;
+        }
+
+        .budget-summary-card {
+            background: white;
+            border: 1px solid #e8edf3;
+            border-radius: 14px;
+            padding: 20px;
+        }
+
+        .budget-summary-card span {
+            display: block;
+            color: #718096;
+            font-size: 13px;
+            margin-bottom: 10px;
+        }
+
+        .budget-summary-card strong {
+            font-size: 22px;
+            color: #263445;
+        }
+
+        .budget-summary-card.highlight {
+            background: #f0faf5;
+            border-color: #d7eee1;
+        }
+
+        .budget-list {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .budget-item {
+            border: 1px solid #e8edf3;
+            border-radius: 12px;
+            padding: 20px;
+            background: white;
+        }
+
+        .budget-item-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+            margin-bottom: 16px;
+        }
+
+        .budget-item-header h4 {
+            margin: 0 0 5px;
+            color: #263445;
+            font-size: 16px;
+        }
+
+        .budget-item-header span {
+            color: #718096;
+            font-size: 12px;
+        }
+
+        .budget-values {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 14px;
+            margin-bottom: 16px;
+        }
+
+        .budget-value span {
+            display: block;
+            color: #718096;
+            font-size: 12px;
+            margin-bottom: 5px;
+        }
+
+        .budget-value strong {
+            color: #263445;
+            font-size: 15px;
+        }
+
+        .budget-progress-header {
+            display: flex;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 8px;
+            font-size: 13px;
+        }
+
+        .budget-progress-track {
+            height: 10px;
+            background: #edf1f5;
+            border-radius: 20px;
+            overflow: hidden;
+        }
+
+        .budget-progress-fill {
+            height: 100%;
+            border-radius: 20px;
+        }
+
+        .budget-progress-fill.normal {
+            background: #16a36a;
+        }
+
+        .budget-progress-fill.atencao {
+            background: #e9a23b;
+        }
+
+        .budget-progress-fill.excedido {
+            background: #dc3545;
+        }
+
+        .budget-status {
+            font-size: 12px;
+            font-weight: 600;
+        }
+
+        .budget-status.normal {
+            color: #16a36a;
+        }
+
+        .budget-status.atencao {
+            color: #c7831e;
+        }
+
+        .budget-status.excedido {
+            color: #dc3545;
+        }
+
+        .budget-category-type {
+            display: inline-block;
+            padding: 5px 9px;
+            border-radius: 20px;
+            background: #f0f3f7;
+            color: #596779;
+            font-size: 11px;
+        }
+
+        @media (max-width: 760px) {
+            .budget-summary-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .budget-values {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <!-- MENU LATERAL -->
+    <aside class="sidebar">
+
+        <div class="brand">
+
+            <div class="brand-icon">MF</div>
+
+            <div>
+                <h2>Meu Financeiro</h2>
+                <span>CONTROLE PESSOAL</span>
+            </div>
+
+        </div>
+
+        <p class="menu-title">MENU PRINCIPAL</p>
+
+        <nav class="menu">
+
+            <a href="/" class="menu-item">
+                <span>▦</span> Visão geral
+            </a>
+
+            <a href="/receitas" class="menu-item">
+                <span>↗</span> Salário e receitas
+            </a>
+
+            <a href="/gastos-essenciais" class="menu-item">
+                <span>⌂</span> Gastos essenciais
+            </a>
+
+            <a href="/gastos-nao-essenciais" class="menu-item">
+                <span>◇</span> Gastos não essenciais
+            </a>
+
+            <a href="/cartoes" class="menu-item">
+                <span>▣</span> Cartões de crédito
+            </a>
+
+            <a href="/orcamentos" class="menu-item active">
+                <span>◉</span> Orçamento mensal
+            </a>
+
+            <a href="/relatorios" class="menu-item">
+                <span>▤</span> Relatórios
+            </a>
+
+        </nav>
+
+        <div class="sidebar-bottom">
+
+            <strong>Controle financeiro</strong>
+
+            <p>
+                Organize seu dinheiro e acompanhe sua evolução.
+            </p>
+
+        </div>
+
+    </aside>
+
+
+    <!-- CONTEÚDO PRINCIPAL -->
+    <main class="main-content">
+
+        <header class="topbar">
+
+            <div>
+
+                <span class="eyebrow">
+                    PLANEJAMENTO FINANCEIRO
+                </span>
+
+                <h1>Orçamento mensal</h1>
+
+                <p>
+                    Defina limites e acompanhe seus gastos por categoria.
+                </p>
+
+            </div>
+
+            <a href="/" class="month-label">
+                ← Voltar ao painel
+            </a>
+
+        </header>
+
+
+        <!-- MENSAGENS -->
+        {% if mensagem %}
+
+            <div class="alert success-alert">
+                {{ mensagem }}
+            </div>
+
+        {% endif %}
+
+        {% if erro %}
+
+            <div class="alert error-alert">
+                {{ erro }}
+            </div>
+
+        {% endif %}
+
+
+        <!-- FILTRO DO PERÍODO -->
+        <section class="panel">
+
+            <div class="panel-header">
+
+                <h3>Período do orçamento</h3>
+
+                <p>
+                    Selecione o mês que deseja consultar.
+                </p>
+
+            </div>
+
+            <form method="GET" class="budget-filter">
+
+                <div class="form-field">
+
+                    <label for="mes">Mês</label>
+
+                    <select id="mes" name="mes">
+
+                        {% for numero, nome in meses %}
+
+                            <option
+                                value="{{ numero }}"
+                                {% if numero == mes_selecionado %}selected{% endif %}
+                            >
+                                {{ nome }}
+                            </option>
+
+                        {% endfor %}
+
+                    </select>
+
+                </div>
+
+                <div class="form-field">
+
+                    <label for="ano">Ano</label>
+
+                    <select id="ano" name="ano">
+
+                        {% for ano in anos %}
+
+                            <option
+                                value="{{ ano }}"
+                                {% if ano == ano_selecionado %}selected{% endif %}
+                            >
+                                {{ ano }}
+                            </option>
+
+                        {% endfor %}
+
+                    </select>
+
+                </div>
+
+                <button type="submit" class="primary-button">
+                    Consultar
+                </button>
+
+            </form>
+
+        </section>
+
+
+        <!-- RESUMO DOS ORÇAMENTOS -->
+        <section class="budget-summary-grid">
+
+            <div class="budget-summary-card">
+
+                <span>Total orçado</span>
+
+                <strong>
+                    {{ total_orcado_formatado }}
+                </strong>
+
+            </div>
+
+            <div class="budget-summary-card">
+
+                <span>Total utilizado</span>
+
+                <strong>
+                    {{ total_gasto_formatado }}
+                </strong>
+
+            </div>
+
+            <div class="budget-summary-card highlight">
+
+                <span>Saldo dos orçamentos</span>
+
+                <strong>
+                    {{ total_disponivel_formatado }}
+                </strong>
+
+            </div>
+
+        </section>
+
+
+        <!-- CADASTRAR ORÇAMENTO -->
+        <section class="panel form-panel">
+
+            <div class="panel-header">
+
+                <h3>Definir orçamento por categoria</h3>
+
+                <p>
+                    Escolha uma categoria e informe seu limite mensal.
+                </p>
+
+            </div>
+
+            <form method="POST" class="income-form">
+
+                <input
+                    type="hidden"
+                    name="mes"
+                    value="{{ mes_selecionado }}"
+                >
+
+                <input
+                    type="hidden"
+                    name="ano"
+                    value="{{ ano_selecionado }}"
+                >
+
+                <div class="form-grid">
+
+                    <div class="form-field">
+
+                        <label for="categoria_id">
+                            Categoria
+                        </label>
+
+                        <select
+                            id="categoria_id"
+                            name="categoria_id"
+                            required
+                        >
+
+                            <option value="">
+                                Selecione uma categoria
+                            </option>
+
+                            {% for categoria in categorias %}
+
+                                <option value="{{ categoria.id }}">
+
+                                    {{ categoria.nome }}
+
+                                    -
+                                    {{ "Essencial" if categoria.tipo == "ESSENCIAL" else "Não essencial" }}
+
+                                </option>
+
+                            {% endfor %}
+
+                        </select>
+
+                    </div>
+
+
+                    <div class="form-field">
+
+                        <label for="valor_orcado">
+                            Limite mensal (R$)
+                        </label>
+
+                        <input
+                            type="text"
+                            id="valor_orcado"
+                            name="valor_orcado"
+                            placeholder="Ex.: 500,00"
+                            required
+                        >
+
+                    </div>
+
+                </div>
+
+                <button type="submit" class="primary-button">
+                    + Salvar orçamento
+                </button>
+
+            </form>
+
+        </section>
+
+
+        <!-- ORÇAMENTOS CADASTRADOS -->
+        <section class="panel">
+
+            <div class="panel-header">
+
+                <h3>Orçamentos por categoria</h3>
+
+                <p>
+                    Acompanhe o consumo dos limites definidos.
+                </p>
+
+            </div>
+
+
+            {% if orcamentos %}
+
+                <div class="budget-list">
+
+                    {% for orcamento in orcamentos %}
+
+                        <article class="budget-item">
+
+                            <div class="budget-item-header">
+
+                                <div>
+
+                                    <h4>
+                                        {{ orcamento.categoria }}
+                                    </h4>
+
+                                    <span>
+                                        {{ orcamento.tipo_label }}
+                                    </span>
+
+                                </div>
+
+                                <span class="budget-category-type">
+                                    {{ orcamento.percentual_formatado }}% utilizado
+                                </span>
+
+                            </div>
+
+
+                            <div class="budget-values">
+
+                                <div class="budget-value">
+
+                                    <span>Limite definido</span>
+
+                                    <strong>
+                                        {{ orcamento.valor_orcado_formatado }}
+                                    </strong>
+
+                                </div>
+
+                                <div class="budget-value">
+
+                                    <span>Valor utilizado</span>
+
+                                    <strong>
+                                        {{ orcamento.total_gasto_formatado }}
+                                    </strong>
+
+                                </div>
+
+                                <div class="budget-value">
+
+                                    <span>Saldo disponível</span>
+
+                                    <strong>
+                                        {{ orcamento.restante_formatado }}
+                                    </strong>
+
+                                </div>
+
+                            </div>
+
+
+                            <div class="budget-progress-header">
+
+                                <span>
+                                    Utilização do orçamento
+                                </span>
+
+                                <strong class="budget-status {{ orcamento.classe_progresso }}">
+
+                                    {% if orcamento.percentual_utilizado >= 100 %}
+
+                                        Limite ultrapassado
+
+                                    {% elif orcamento.percentual_utilizado >= 80 %}
+
+                                        Atenção ao limite
+
+                                    {% else %}
+
+                                        Dentro do orçamento
+
+                                    {% endif %}
+
+                                </strong>
+
+                            </div>
+
+
+                            <div class="budget-progress-track">
+
+                                <div
+                                    class="budget-progress-fill {{ orcamento.classe_progresso }}"
+                                    style="width: {{ orcamento.largura_barra }}%;"
+                                ></div>
+
+                            </div>
+
+                        </article>
+
+                    {% endfor %}
+
+                </div>
+
+            {% else %}
+
+                <div class="empty-state">
+
+                    <div class="empty-icon">◉</div>
+
+                    <strong>Nenhum orçamento cadastrado</strong>
+
+                    <p>
+                        Defina um limite para uma categoria e ele aparecerá aqui.
+                    </p>
+
+                </div>
+
+            {% endif %}
+
+        </section>
+
+    </main>
+
+</div>
+
+</body>
+</html>
