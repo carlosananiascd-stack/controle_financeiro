@@ -3908,6 +3908,9 @@ def gerenciar_orcamentos():
     orcamentos = []
 
     gastos_por_categoria = {}
+    
+    # Lista de alertas dos orçamentos
+    alertas_orcamento = []
 
     total_orcado = Decimal("0.00")
     total_gasto = Decimal("0.00")
@@ -4072,6 +4075,48 @@ def gerenciar_orcamentos():
             else:
                 orcamento["classe_progresso"] = "normal"
 
+            # Gera alertas conforme o percentual utilizado
+            if percentual >= Decimal("100"):
+
+                if gasto > valor:
+                    titulo_alerta = "Orçamento ultrapassado"
+
+                    mensagem_alerta = (
+                        f"Você já gastou {formatar_moeda(gasto)} na categoria "
+                        f"{orcamento['categoria']}, ultrapassando o limite de "
+                        f"{formatar_moeda(valor)}."
+                    )
+
+                else:
+                    titulo_alerta = "Orçamento atingido"
+
+                    mensagem_alerta = (
+                        f"Você atingiu 100% do orçamento de "
+                        f"{orcamento['categoria']}."
+                    )
+
+                alertas_orcamento.append({
+                    "categoria": orcamento["categoria"],
+                    "titulo": titulo_alerta,
+                    "mensagem": mensagem_alerta,
+                    "classe": "excedido"
+                })
+
+            elif percentual >= Decimal("80"):
+
+                alertas_orcamento.append({
+                    "categoria": orcamento["categoria"],
+                    "titulo": "Atenção ao orçamento",
+                    "mensagem": (
+                        f"Você já utilizou "
+                        f"{orcamento['percentual_formatado']}% "
+                        f"do orçamento de {orcamento['categoria']}."
+                    ),
+                    "classe": "atencao"
+                })
+    
+            
+
             orcamento["tipo_label"] = (
                 "Essencial"
                 if orcamento["tipo"] == "ESSENCIAL"
@@ -4112,6 +4157,7 @@ def gerenciar_orcamentos():
 
         categorias=categorias,
         orcamentos=orcamentos,
+        alertas_orcamento=alertas_orcamento,
 
         meses=meses,
         anos=anos,

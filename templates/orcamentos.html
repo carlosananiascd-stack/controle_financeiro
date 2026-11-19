@@ -494,6 +494,38 @@
 
                 <div class="budget-list">
 
+                    {% if alertas_orcamento %}
+    <section style="margin-bottom: 24px;">
+
+        <h3 style="margin-bottom: 14px;">
+            Alertas do orçamento
+        </h3>
+
+        {% for alerta in alertas_orcamento %}
+
+            <article style="
+                padding: 16px;
+                margin-bottom: 12px;
+                border-radius: 10px;
+                border-left: 4px solid {{ '#dc2626' if alerta.classe == 'excedido' else '#d97706' }};
+                background: {{ '#fef2f2' if alerta.classe == 'excedido' else '#fffbeb' }};
+            ">
+
+                <strong>
+                    {{ alerta.titulo }}
+                </strong>
+
+                <p style="margin: 6px 0 0;">
+                    {{ alerta.mensagem }}
+                </p>
+
+            </article>
+
+        {% endfor %}
+
+    </section>
+{% endif %}
+
                     {% for orcamento in orcamentos %}
 
                         <article class="budget-item">
