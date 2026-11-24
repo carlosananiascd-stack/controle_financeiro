@@ -210,6 +210,9 @@ def inicio():
     conexao = None
     cursor = None
 
+    # Lista os alertas que serão exibidos no painel
+    alertas_orcamento = []
+    
     try:
 
         # Conecta ao MySQL
@@ -351,6 +354,146 @@ def inicio():
             )
 
 
+                # =====================================
+        # CONSULTA OS ORÇAMENTOS DO MÊS
+        # =====================================
+
+        cursor.execute("""
+            SELECT
+                c.nome AS categoria,
+                oc.valor_orcado,
+                COALESCE(g.total_gasto, 0) AS total_gasto
+
+            FROM orcamentos_categoria oc
+
+            INNER JOIN categorias c
+                ON c.id = oc.categoria_id
+
+            LEFT JOIN (
+
+                SELECT
+                    movimentacoes.categoria_id,
+                    SUM(movimentacoes.valor) AS total_gasto
+
+                FROM (
+
+                    SELECT
+                        d.categoria_id,
+                        d.valor
+
+                    FROM despesas d
+
+                    WHERE d.data_despesa >= %s
+                    AND d.data_despesa < %s
+
+                    UNION ALL
+
+                    SELECT
+                        cc.categoria_id,
+                        pc.valor
+
+                    FROM parcelas_cartao pc
+
+                    INNER JOIN faturas f
+                        ON f.id = pc.fatura_id
+
+                    INNER JOIN compras_cartao cc
+                        ON cc.id = pc.compra_id
+
+                    WHERE f.mes_referencia >= %s
+                    AND f.mes_referencia < %s
+
+                ) AS movimentacoes
+
+                GROUP BY movimentacoes.categoria_id
+
+            ) AS g
+
+                ON g.categoria_id = oc.categoria_id
+
+            WHERE oc.mes_referencia = %s
+
+            ORDER BY c.nome
+
+        """, (
+            inicio_mes,
+            proximo_mes,
+            inicio_mes,
+            proximo_mes,
+            inicio_mes
+        ))
+        
+         # Recupera os resultados da consulta
+        orcamentos_painel = cursor.fetchall()
+
+        # =====================================
+        # IDENTIFICA OS ALERTAS DO ORÇAMENTO
+        # =====================================
+
+        for orcamento in orcamentos_painel:
+
+            valor = Decimal(
+                str(orcamento["valor_orcado"] or 0)
+            )
+
+            gasto = Decimal(
+                str(orcamento["total_gasto"] or 0)
+            )
+
+            # Calcula o percentual utilizado
+            if valor > 0:
+                percentual = (gasto / valor) * Decimal("100")
+            else:
+                percentual = Decimal("0.00")
+
+            percentual_formatado = (
+                f"{percentual:.1f}".replace(".", ",")
+            )
+
+            # Verifica se o orçamento foi atingido ou ultrapassado
+            if percentual >= Decimal("100"):
+
+                if gasto > valor:
+
+                    titulo_alerta = "Orçamento ultrapassado"
+
+                    mensagem_alerta = (
+                        f"Você já gastou {formatar_moeda(gasto)} "
+                        f"na categoria {orcamento['categoria']}, "
+                        f"ultrapassando o limite de "
+                        f"{formatar_moeda(valor)}."
+                    )
+
+                else:
+
+                    titulo_alerta = "Orçamento atingido"
+
+                    mensagem_alerta = (
+                        f"Você atingiu 100% do orçamento de "
+                        f"{orcamento['categoria']}."
+                    )
+
+                alertas_orcamento.append({
+                    "categoria": orcamento["categoria"],
+                    "titulo": titulo_alerta,
+                    "mensagem": mensagem_alerta,
+                    "classe": "excedido"
+                })
+
+            # Verifica se chegou a 80%
+            elif percentual >= Decimal("80"):
+
+                alertas_orcamento.append({
+                    "categoria": orcamento["categoria"],
+                    "titulo": "Atenção ao orçamento",
+                    "mensagem": (
+                        f"Você já utilizou {percentual_formatado}% "
+                        f"do orçamento de {orcamento['categoria']}."
+                    ),
+                    "classe": "atencao"
+                })
+                
+
         # =====================================
         # CONSULTA AS ÚLTIMAS MOVIMENTAÇÕES
         # =====================================
@@ -439,7 +582,8 @@ def inicio():
             nao_essenciais_total=formatar_moeda(nao_essenciais),
             compras_cartao_total=formatar_moeda(compras_cartao),
             grafico_despesas=grafico_despesas,
-            movimentacoes=movimentacoes
+            movimentacoes=movimentacoes,
+            alertas_orcamento=alertas_orcamento
         )
 
 

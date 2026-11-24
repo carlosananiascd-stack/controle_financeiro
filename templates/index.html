@@ -212,6 +212,41 @@
             </section>
 
 
+            {% if alertas_orcamento %}
+
+    <section class="panel transactions">
+
+        <div class="panel-header">
+            <div>
+                <h3>Alertas do orçamento</h3>
+                <p>Acompanhe os limites das suas categorias.</p>
+            </div>
+        </div>
+
+        {% for alerta in alertas_orcamento %}
+
+            <article style="
+                padding: 16px;
+                margin-bottom: 12px;
+                border-radius: 10px;
+                border-left: 4px solid {{ '#dc2626' if alerta.classe == 'excedido' else '#d97706' }};
+                background: {{ '#fef2f2' if alerta.classe == 'excedido' else '#fffbeb' }};
+            ">
+
+                <strong>{{ alerta.titulo }}</strong>
+
+                <p style="margin: 6px 0 0;">
+                    {{ alerta.mensagem }}
+                </p>
+
+            </article>
+
+        {% endfor %}
+
+    </section>
+
+{% endif %}
+
             <!-- MOVIMENTAÇÕES -->
             <section class="panel transactions">
 
