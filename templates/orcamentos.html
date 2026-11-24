@@ -422,29 +422,47 @@
                         </label>
 
                         <select
-                            id="categoria_id"
-                            name="categoria_id"
-                            required
-                        >
+    id="categoria_id"
+    name="categoria_id"
+    required
+>
+    <option value="">
+        Selecione uma categoria
+    </option>
 
-                            <option value="">
-                                Selecione uma categoria
-                            </option>
+    <optgroup label="Gastos Essenciais">
 
-                            {% for categoria in categorias %}
+        {% for categoria in categorias %}
 
-                                <option value="{{ categoria.id }}">
+            {% if categoria.tipo == "ESSENCIAL" %}
 
-                                    {{ categoria.nome }}
+                <option value="{{ categoria.id }}">
+                    {{ categoria.nome }}
+                </option>
 
-                                    -
-                                    {{ "Essencial" if categoria.tipo == "ESSENCIAL" else "Não essencial" }}
+            {% endif %}
 
-                                </option>
+        {% endfor %}
 
-                            {% endfor %}
+    </optgroup>
 
-                        </select>
+    <optgroup label="Gastos Não Essenciais">
+
+        {% for categoria in categorias %}
+
+            {% if categoria.tipo == "NAO_ESSENCIAL" %}
+
+                <option value="{{ categoria.id }}">
+                    {{ categoria.nome }}
+                </option>
+
+            {% endif %}
+
+        {% endfor %}
+
+    </optgroup>
+
+</select>
 
                     </div>
 
