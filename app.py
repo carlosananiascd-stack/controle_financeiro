@@ -5101,6 +5101,354 @@ def exportar_relatorio_excel():
     )
 
 
+
+# =====================================
+# METAS FINANCEIRAS
+# =====================================
+
+@app.route("/metas", methods=["GET", "POST"])
+def gerenciar_metas():
+
+    mensagem = None
+    erro = None
+    metas = []
+
+    if request.args.get("salvo") == "1":
+
+        mensagem = "Meta cadastrada com sucesso!"
+
+    elif request.args.get("aporte_salvo") == "1":
+
+        mensagem = "Aporte registrado com sucesso!"
+
+    elif request.args.get("erro_aporte"):
+
+        erro = request.args.get("erro_aporte")
+
+    # =====================================
+    # CADASTRAR UMA NOVA META
+    # =====================================
+
+    if request.method == "POST":
+
+        conexao = None
+        cursor = None
+
+        try:
+
+            nome = request.form.get("nome", "").strip()
+
+            descricao = request.form.get(
+                "descricao", ""
+            ).strip()
+
+            valor_texto = request.form.get(
+                "valor_objetivo", ""
+            ).strip()
+
+            data_limite_texto = request.form.get(
+                "data_limite", ""
+            ).strip()
+
+            if not nome:
+                raise ValueError("Informe o nome da meta.")
+
+            if not valor_texto:
+                raise ValueError("Informe o valor da meta.")
+
+            valor_objetivo = converter_valor(valor_texto)
+
+            if valor_objetivo <= Decimal("0.00"):
+                raise ValueError(
+                    "O valor da meta precisa ser maior que zero."
+                )
+
+            if data_limite_texto:
+                data_limite = date.fromisoformat(
+                    data_limite_texto
+                )
+            else:
+                data_limite = None
+
+            conexao = conectar()
+            cursor = conexao.cursor()
+
+            cursor.execute("""
+                INSERT INTO metas_financeiras (
+                    nome,
+                    descricao,
+                    valor_objetivo,
+                    data_limite
+                )
+                VALUES (%s, %s, %s, %s)
+            """, (
+                nome,
+                descricao or None,
+                valor_objetivo,
+                data_limite
+            ))
+
+            conexao.commit()
+
+            return redirect(
+                url_for("gerenciar_metas", salvo="1")
+            )
+
+        except (InvalidOperation, ValueError) as erro_validacao:
+
+            erro = str(erro_validacao)
+
+        except Error as erro_banco:
+
+            print("Erro ao cadastrar meta:", erro_banco)
+
+            erro = "Não foi possível cadastrar a meta."
+
+        finally:
+
+            if cursor is not None:
+                cursor.close()
+
+            if conexao is not None and conexao.is_connected():
+                conexao.close()
+
+    # =====================================
+    # CONSULTAR METAS E APORTES
+    # =====================================
+
+    conexao = None
+    cursor = None
+
+    try:
+
+        conexao = conectar()
+        cursor = conexao.cursor(dictionary=True)
+
+        cursor.execute("""
+            SELECT
+                m.id,
+                m.nome,
+                m.descricao,
+                m.valor_objetivo,
+                m.data_limite,
+
+                COALESCE(SUM(a.valor), 0) AS total_guardado
+
+            FROM metas_financeiras m
+
+            LEFT JOIN aportes_metas a
+                ON a.meta_id = m.id
+
+            WHERE m.ativa = TRUE
+
+            GROUP BY
+                m.id,
+                m.nome,
+                m.descricao,
+                m.valor_objetivo,
+                m.data_limite
+
+            ORDER BY m.id DESC
+
+        """)
+
+        metas = cursor.fetchall()
+
+        # Calcula o progresso de cada meta
+
+        for meta in metas:
+
+            valor_objetivo = Decimal(
+                str(meta["valor_objetivo"] or 0)
+            )
+
+            total_guardado = Decimal(
+                str(meta["total_guardado"] or 0)
+            )
+
+            restante = valor_objetivo - total_guardado
+
+            if restante < 0:
+                restante = Decimal("0.00")
+
+            if valor_objetivo > 0:
+
+                percentual = (
+                    total_guardado / valor_objetivo
+                ) * Decimal("100")
+
+            else:
+
+                percentual = Decimal("0.00")
+
+            meta["valor_objetivo_formatado"] = (
+                formatar_moeda(valor_objetivo)
+            )
+
+            meta["total_guardado_formatado"] = (
+                formatar_moeda(total_guardado)
+            )
+
+            meta["valor_restante_formatado"] = (
+                formatar_moeda(restante)
+            )
+
+            meta["percentual_formatado"] = (
+                f"{percentual:.1f}".replace(".", ",")
+            )
+
+            meta["largura_barra"] = min(
+                float(percentual),
+                100.0
+            )
+
+            meta["concluida"] = (
+                total_guardado >= valor_objetivo
+            )
+
+            meta["data_limite_formatada"] = (
+                meta["data_limite"].strftime("%d/%m/%Y")
+                if meta["data_limite"]
+                else "Sem prazo definido"
+            )
+
+    except Error as erro_banco:
+
+        print("Erro ao consultar metas:", erro_banco)
+
+        erro = erro or "Não foi possível carregar as metas."
+
+    finally:
+
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None and conexao.is_connected():
+            conexao.close()
+
+    return render_template(
+        "metas.html",
+        metas=metas,
+        mensagem=mensagem,
+        erro=erro,
+        hoje=date.today().isoformat()
+    )
+
+# =====================================
+# REGISTRAR APORTE EM UMA META
+# =====================================
+
+@app.route(
+    "/metas/<int:meta_id>/aportes",
+    methods=["POST"]
+)
+def registrar_aporte_meta(meta_id):
+
+    conexao = None
+    cursor = None
+
+    try:
+
+        # Recebe os dados do formulário
+        valor_texto = request.form.get(
+            "valor", ""
+        ).strip()
+
+        data_texto = request.form.get(
+            "data_aporte", ""
+        ).strip()
+
+        descricao = request.form.get(
+            "descricao", ""
+        ).strip()
+
+        # Valida o valor
+        if not valor_texto:
+            raise ValueError("Informe o valor do aporte.")
+
+        valor = converter_valor(valor_texto)
+
+        if valor <= Decimal("0.00"):
+            raise ValueError(
+                "O aporte precisa ser maior que zero."
+            )
+
+        # Valida a data
+        if not data_texto:
+            raise ValueError("Informe a data do aporte.")
+
+        data_aporte = date.fromisoformat(data_texto)
+
+        conexao = conectar()
+        cursor = conexao.cursor(dictionary=True)
+
+        # Confirma que a meta existe e está ativa
+        cursor.execute("""
+            SELECT id
+            FROM metas_financeiras
+            WHERE id = %s
+            AND ativa = TRUE
+        """, (meta_id,))
+
+        meta = cursor.fetchone()
+
+        if meta is None:
+            raise ValueError("Meta financeira não encontrada.")
+
+        # Registra o aporte
+        cursor.execute("""
+            INSERT INTO aportes_metas (
+                meta_id,
+                valor,
+                data_aporte,
+                descricao
+            )
+            VALUES (%s, %s, %s, %s)
+        """, (
+            meta_id,
+            valor,
+            data_aporte,
+            descricao or None
+        ))
+
+        conexao.commit()
+
+        return redirect(
+            url_for(
+                "gerenciar_metas",
+                aporte_salvo="1"
+            )
+        )
+
+    except (InvalidOperation, ValueError) as erro_validacao:
+
+        return redirect(
+            url_for(
+                "gerenciar_metas",
+                erro_aporte=str(erro_validacao)
+            )
+        )
+
+    except Error as erro_banco:
+
+        print("Erro ao registrar aporte:", erro_banco)
+
+        return redirect(
+            url_for(
+                "gerenciar_metas",
+                erro_aporte="Não foi possível registrar o aporte."
+            )
+        )
+
+    finally:
+
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None and conexao.is_connected():
+            conexao.close()
+
+
 # =====================================
 # INICIA O SERVIDOR
 # =====================================
