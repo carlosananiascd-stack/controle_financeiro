@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Entrar - Meu Financeiro</title>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            background: #f4f7f6;
+            font-family: Arial, sans-serif;
+            color: #263445;
+        }
+
+        .auth-shell {
+            width: 100%;
+            max-width: 430px;
+        }
+
+        .auth-card {
+            background: white;
+            border: 1px solid #e8edf3;
+            border-radius: 18px;
+            padding: 36px;
+            box-shadow: 0 12px 35px rgba(0, 0, 0, 0.05);
+        }
+
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 30px;
+        }
+
+        .brand-icon {
+            width: 48px;
+            height: 48px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 12px;
+            background: #16a36a;
+            color: white;
+            font-weight: bold;
+            font-size: 18px;
+        }
+
+        .brand h1 {
+            margin: 0;
+            font-size: 19px;
+        }
+
+        .brand span {
+            color: #718096;
+            font-size: 11px;
+            letter-spacing: 1px;
+        }
+
+        .auth-card h2 {
+            margin-bottom: 8px;
+            font-size: 25px;
+        }
+
+        .subtitle {
+            color: #718096;
+            font-size: 14px;
+            margin-bottom: 26px;
+        }
+
+        .form-field {
+            margin-bottom: 18px;
+        }
+
+        .form-field label {
+            display: block;
+            margin-bottom: 8px;
+            font-size: 13px;
+            font-weight: bold;
+        }
+
+        .form-field input {
+            width: 100%;
+            padding: 13px;
+            border: 1px solid #dce3e9;
+            border-radius: 9px;
+            font-size: 14px;
+        }
+
+        .form-field input:focus {
+            outline: none;
+            border-color: #16a36a;
+        }
+
+        .primary-button {
+            width: 100%;
+            padding: 14px;
+            border: none;
+            border-radius: 9px;
+            background: #168653;
+            color: white;
+            font-size: 15px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+
+        .primary-button:hover {
+            background: #117348;
+        }
+
+        .error-message {
+            padding: 12px;
+            margin-bottom: 18px;
+            border-radius: 8px;
+            background: #fef2f2;
+            color: #b91c1c;
+            font-size: 13px;
+        }
+
+        .auth-footer {
+            margin-top: 25px;
+            text-align: center;
+            font-size: 13px;
+            color: #718096;
+        }
+
+        .auth-footer a {
+            color: #168653;
+            font-weight: bold;
+            text-decoration: none;
+        }
+    </style>
+</head>
+
+<body>
+
+    <main class="auth-shell">
+
+        <section class="auth-card">
+
+            <div class="brand">
+
+                <div class="brand-icon">MF</div>
+
+                <div>
+                    <h1>Meu Financeiro</h1>
+                    <span>CONTROLE PESSOAL</span>
+                </div>
+
+            </div>
+
+            <h2>Bem-vindo de volta!</h2>
+
+            <p class="subtitle">
+                Entre com seus dados para acessar sua conta.
+            </p>
+
+            {% if erro %}
+
+                <div class="error-message">
+                    {{ erro }}
+                </div>
+
+            {% endif %}
+
+            <form method="POST">
+
+                <input
+                    type="hidden"
+                    name="csrf_token"
+                    value="{{ csrf_auth_token }}"
+                >
+
+                <div class="form-field">
+
+                    <label for="email">E-mail</label>
+
+                    <input
+                        type="email"
+                        id="email"
+                        name="email"
+                        value="{{ email }}"
+                        placeholder="seu@email.com"
+                        autocomplete="email"
+                        maxlength="254"
+                        required
+                    >
+
+                </div>
+
+                <div class="form-field">
+
+                    <label for="senha">Senha</label>
+
+                    <input
+                        type="password"
+                        id="senha"
+                        name="senha"
+                        placeholder="Digite sua senha"
+                        autocomplete="current-password"
+                        required
+                    >
+
+                </div>
+
+                <button type="submit" class="primary-button">
+                    Entrar na minha conta
+                </button>
+
+            </form>
+
+            <div class="auth-footer">
+
+                Ainda não possui uma conta?
+
+                <a href="{{ url_for('cadastro_usuario') }}">
+                    Criar cadastro
+                </a>
+
+            </div>
+
+        </section>
+
+    </main>
+
+</body>
+</html>

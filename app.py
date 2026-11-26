@@ -8,7 +8,9 @@ from flask import (
     request,
     redirect,
     url_for,
-    send_file
+    send_file,
+    session,
+    flash
 )
 
 from database import conectar
@@ -23,12 +25,68 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from mysql.connector import Error
 
+# Segurança e autenticação dos usuários
+
+from werkzeug.security import (
+    generate_password_hash,
+    check_password_hash
+)
+
+import os
+import re
+import secrets
+
 
 # Cria a aplicação Flask
 
 app = Flask(__name__)
 
 
+# =====================================
+# CONFIGURAÇÕES DE SEGURANÇA
+# =====================================
+
+# Chave usada para proteger as sessões
+app.config["SECRET_KEY"] = (
+    os.environ.get("MEU_FINANCEIRO_SECRET_KEY")
+    or os.urandom(32)
+)
+
+# Proteção do cookie de sessão
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+
+# =====================================
+# PROTEÇÃO DOS FORMULÁRIOS DE AUTENTICAÇÃO
+# =====================================
+
+@app.context_processor
+def disponibilizar_token_csrf():
+
+    if "csrf_auth_token" not in session:
+
+        session["csrf_auth_token"] = secrets.token_urlsafe(32)
+
+    return {
+        "csrf_auth_token": session["csrf_auth_token"]
+    }
+
+
+def validar_token_csrf():
+
+    token_formulario = request.form.get("csrf_token", "")
+
+    token_sessao = session.get("csrf_auth_token", "")
+
+    return (
+        bool(token_formulario)
+        and bool(token_sessao)
+        and secrets.compare_digest(
+            token_formulario,
+            token_sessao
+        )
+    )
 
 # =====================================
 # FUNÇÃO PARA FORMATAR VALORES EM REAIS
@@ -180,6 +238,360 @@ def calcular_datas_fatura(
 
     return data_fechamento, vencimento, mes_referencia
 
+
+
+# =====================================
+# CADASTRO DE USUÁRIOS
+# =====================================
+
+@app.route("/cadastro", methods=["GET", "POST"])
+def cadastro_usuario():
+
+    # Se já estiver conectado, volta ao painel
+    if session.get("usuario_id"):
+        return redirect(url_for("inicio"))
+
+    erro = None
+    nome = ""
+    email = ""
+
+    if request.method == "POST":
+
+        nome = request.form.get("nome", "").strip()
+        email = request.form.get("email", "").strip().lower()
+
+        senha = request.form.get("senha", "")
+        confirmar_senha = request.form.get(
+            "confirmar_senha", ""
+        )
+
+        conexao = None
+        cursor = None
+
+        try:
+
+            # Verifica a proteção do formulário
+            if not validar_token_csrf():
+                raise ValueError(
+                    "Formulário expirado. Atualize a página."
+                )
+
+            # Valida o nome
+            if not nome or len(nome) > 100:
+                raise ValueError(
+                    "Informe um nome com até 100 caracteres."
+                )
+
+            # Valida o e-mail
+            if (
+                not email
+                or len(email) > 254
+                or not re.fullmatch(
+                    r"[^@\s]+@[^@\s]+\.[^@\s]+",
+                    email
+                )
+            ):
+                raise ValueError(
+                    "Informe um endereço de e-mail válido."
+                )
+
+            # Valida a senha
+            if len(senha) < 8:
+                raise ValueError(
+                    "A senha precisa ter pelo menos 8 caracteres."
+                )
+
+            if len(senha) > 128:
+                raise ValueError(
+                    "A senha deve ter no máximo 128 caracteres."
+                )
+
+            if senha != confirmar_senha:
+                raise ValueError(
+                    "As senhas informadas não coincidem."
+                )
+
+            # Conecta ao banco de dados
+            conexao = conectar()
+
+            cursor = conexao.cursor(dictionary=True)
+
+            # Verifica se o e-mail já está cadastrado
+            cursor.execute("""
+                SELECT id
+                FROM usuarios
+                WHERE email = %s
+            """, (email,))
+
+            usuario_existente = cursor.fetchone()
+
+            if usuario_existente:
+                raise ValueError(
+                    "Este e-mail já está cadastrado."
+                )
+
+            # Verifica se será o primeiro usuário
+            cursor.execute("""
+                SELECT COUNT(*) AS total
+                FROM usuarios
+            """)
+
+            total_usuarios = cursor.fetchone()["total"]
+
+            primeiro_usuario = total_usuarios == 0
+
+            # Gera o hash seguro da senha
+            senha_hash = generate_password_hash(senha)
+
+            # Cadastra o usuário
+            cursor.execute("""
+                INSERT INTO usuarios (
+                    nome,
+                    email,
+                    senha_hash
+                )
+                VALUES (%s, %s, %s)
+            """, (
+                nome,
+                email,
+                senha_hash
+            ))
+
+            usuario_id = cursor.lastrowid
+
+            # Vincula os dados antigos ao primeiro usuário
+            if primeiro_usuario:
+
+                tabelas_financeiras = [
+                    "receitas",
+                    "despesas",
+                    "cartoes",
+                    "compras_cartao",
+                    "faturas",
+                    "pagamentos_fatura",
+                    "parcelas_cartao",
+                    "orcamentos_categoria",
+                    "metas_financeiras",
+                    "aportes_metas"
+                ]
+
+                for tabela in tabelas_financeiras:
+
+                    cursor.execute(
+                        f"""
+                        UPDATE {tabela}
+                        SET usuario_id = %s
+                        WHERE usuario_id IS NULL
+                        """,
+                        (usuario_id,)
+                    )
+
+            # Confirma o cadastro e a associação dos dados
+            conexao.commit()
+
+            # Inicia a sessão do usuário
+            session.clear()
+
+            session["usuario_id"] = usuario_id
+            session["usuario_nome"] = nome
+
+            return redirect(url_for("inicio"))
+
+        except ValueError as erro_validacao:
+
+            if conexao is not None and conexao.is_connected():
+                conexao.rollback()
+
+            erro = str(erro_validacao)
+
+        except Error as erro_banco:
+
+            if conexao is not None and conexao.is_connected():
+                conexao.rollback()
+
+            print("Erro ao cadastrar usuário:", erro_banco)
+
+            if getattr(erro_banco, "errno", None) == 1062:
+                erro = "Este e-mail já está cadastrado."
+            else:
+                erro = "Não foi possível realizar o cadastro."
+
+        finally:
+
+            if cursor is not None:
+                cursor.close()
+
+            if conexao is not None and conexao.is_connected():
+                conexao.close()
+
+    return render_template(
+        "cadastro.html",
+        erro=erro,
+        nome=nome,
+        email=email
+    )
+
+
+
+# =====================================
+# LOGIN DE USUÁRIOS
+# =====================================
+
+@app.route("/login", methods=["GET", "POST"])
+def login_usuario():
+
+    # Se já estiver conectado, volta ao painel
+    if session.get("usuario_id"):
+        return redirect(url_for("inicio"))
+
+    erro = None
+    email = ""
+
+    if request.method == "POST":
+
+        conexao = None
+        cursor = None
+
+        try:
+
+            # Valida o token de segurança
+            if not validar_token_csrf():
+                raise ValueError(
+                    "Formulário expirado. Atualize a página."
+                )
+
+            email = request.form.get(
+                "email", ""
+            ).strip().lower()
+
+            senha = request.form.get("senha", "")
+
+            if not email or not senha:
+                raise ValueError(
+                    "Informe seu e-mail e sua senha."
+                )
+
+            # Conecta ao banco de dados
+            conexao = conectar()
+
+            cursor = conexao.cursor(dictionary=True)
+
+            # Busca o usuário pelo e-mail
+            cursor.execute("""
+                SELECT
+                    id,
+                    nome,
+                    email,
+                    senha_hash,
+                    ativo
+
+                FROM usuarios
+
+                WHERE email = %s
+
+                LIMIT 1
+            """, (email,))
+
+            usuario = cursor.fetchone()
+
+            # Confere a senha e a situação da conta
+            if (
+                usuario is None
+                or not usuario["ativo"]
+                or not check_password_hash(
+                    usuario["senha_hash"],
+                    senha
+                )
+            ):
+
+                raise ValueError(
+                    "E-mail ou senha inválidos."
+                )
+
+            # Inicia uma nova sessão
+            session.clear()
+
+            session["usuario_id"] = usuario["id"]
+            session["usuario_nome"] = usuario["nome"]
+
+            # Gera um novo token de segurança
+            session["csrf_auth_token"] = (
+                secrets.token_urlsafe(32)
+            )
+
+            return redirect(url_for("inicio"))
+
+        except ValueError as erro_validacao:
+
+            erro = str(erro_validacao)
+
+        except Error as erro_banco:
+
+            print("Erro ao realizar login:", erro_banco)
+
+            erro = "Não foi possível realizar o login."
+
+        finally:
+
+            if cursor is not None:
+                cursor.close()
+
+            if conexao is not None and conexao.is_connected():
+                conexao.close()
+
+    return render_template(
+        "login.html",
+        erro=erro,
+        email=email
+    )
+
+
+# =====================================
+# LOGOUT DE USUÁRIOS
+# =====================================
+
+@app.route("/logout", methods=["POST"])
+def logout_usuario():
+
+    # Protege a solicitação de encerramento da sessão
+    if not validar_token_csrf():
+        return "Solicitação inválida.", 400
+
+    # Encerra a sessão atual
+    session.clear()
+
+    return redirect(url_for("login_usuario"))
+
+
+# =====================================
+# PROTEÇÃO GLOBAL DAS ROTAS
+# =====================================
+
+@app.before_request
+def exigir_autenticacao():
+
+    # Páginas que podem ser acessadas sem login
+    rotas_publicas = [
+        "login_usuario",
+        "cadastro_usuario",
+        "static"
+    ]
+
+    # Permite páginas inexistentes seguirem para o erro 404
+    if request.endpoint is None:
+        return None
+
+    # Libera login, cadastro e arquivos estáticos
+    if request.endpoint in rotas_publicas:
+        return None
+
+    # Verifica se existe usuário autenticado
+    if not session.get("usuario_id"):
+
+        return redirect(
+            url_for("login_usuario")
+        )
+
 # =====================================
 # PÁGINA INICIAL
 # =====================================
@@ -187,6 +599,12 @@ def calcular_datas_fatura(
 @app.route("/")
 def inicio():
 
+    # Verifica se existe um usuário autenticado
+    usuario_id = session.get("usuario_id")
+
+    if not usuario_id:
+        return redirect(url_for("login_usuario"))
+    
     # Identifica o mês atual
 
     hoje = date.today()
@@ -231,7 +649,12 @@ def inicio():
             FROM receitas
             WHERE data_recebimento >= %s
             AND data_recebimento < %s
-        """, (inicio_mes, proximo_mes))
+            AND usuario_id = %s
+        """, (
+            inicio_mes,
+            proximo_mes,
+            usuario_id
+        ))
 
         receitas_total = cursor.fetchone()["total"] or Decimal("0.00")
 
@@ -240,52 +663,56 @@ def inicio():
         # CONSULTA AS DESPESAS POR CATEGORIA
         # =====================================
 
-        cursor.execute("""
-            SELECT
-                c.tipo,
-                COALESCE(SUM(m.valor), 0) AS total
+       cursor.execute("""
+    SELECT
+        c.tipo,
+        COALESCE(SUM(m.valor), 0) AS total
 
-            FROM (
+    FROM (
 
-                SELECT
-                    d.categoria_id,
-                    d.valor
+        SELECT
+            d.categoria_id,
+            d.valor
 
-                FROM despesas d
+        FROM despesas d
 
-                WHERE d.data_despesa >= %s
-                AND d.data_despesa < %s
+        WHERE d.data_despesa >= %s
+        AND d.data_despesa < %s
+        AND d.usuario_id = %s
 
-                UNION ALL
+        UNION ALL
 
-                SELECT
-                    cc.categoria_id,
-                    pc.valor
+        SELECT
+            cc.categoria_id,
+            pc.valor
 
-                FROM parcelas_cartao pc
+        FROM parcelas_cartao pc
 
-                INNER JOIN faturas f
-                    ON f.id = pc.fatura_id
+        INNER JOIN faturas f
+            ON f.id = pc.fatura_id
 
-                INNER JOIN compras_cartao cc
-                    ON cc.id = pc.compra_id
+        INNER JOIN compras_cartao cc
+            ON cc.id = pc.compra_id
 
-                WHERE f.mes_referencia >= %s
-                AND f.mes_referencia < %s
+        WHERE f.mes_referencia >= %s
+        AND f.mes_referencia < %s
+        AND pc.usuario_id = %s
 
-            ) AS m
+    ) AS m
 
-            INNER JOIN categorias c
-                ON c.id = m.categoria_id
+    INNER JOIN categorias c
+        ON c.id = m.categoria_id
 
-            GROUP BY c.tipo
+    GROUP BY c.tipo
 
-        """, (
-            inicio_mes,
-            proximo_mes,
-            inicio_mes,
-            proximo_mes
-        ))
+""", (
+    inicio_mes,
+    proximo_mes,
+    usuario_id,
+    inicio_mes,
+    proximo_mes,
+    usuario_id
+))
 
         categorias = cursor.fetchall()
 
@@ -305,7 +732,7 @@ def inicio():
         # CONSULTA AS PARCELAS DOS CARTÕES
         # =====================================
 
-        cursor.execute("""
+                cursor.execute("""
             SELECT COALESCE(SUM(pc.valor), 0) AS total
 
             FROM parcelas_cartao pc
@@ -313,10 +740,23 @@ def inicio():
             INNER JOIN faturas f
                 ON f.id = pc.fatura_id
 
+            INNER JOIN compras_cartao cc
+                ON cc.id = pc.compra_id
+
             WHERE f.mes_referencia >= %s
             AND f.mes_referencia < %s
 
-        """, (inicio_mes, proximo_mes))
+            AND pc.usuario_id = %s
+            AND f.usuario_id = %s
+            AND cc.usuario_id = %s
+
+        """, (
+            inicio_mes,
+            proximo_mes,
+            usuario_id,
+            usuario_id,
+            usuario_id
+        ))
 
         compras_cartao = cursor.fetchone()["total"] or Decimal("0.00")
 
@@ -358,7 +798,7 @@ def inicio():
         # CONSULTA OS ORÇAMENTOS DO MÊS
         # =====================================
 
-        cursor.execute("""
+                cursor.execute("""
             SELECT
                 c.nome AS categoria,
                 oc.valor_orcado,
@@ -385,6 +825,7 @@ def inicio():
 
                     WHERE d.data_despesa >= %s
                     AND d.data_despesa < %s
+                    AND d.usuario_id = %s
 
                     UNION ALL
 
@@ -402,6 +843,9 @@ def inicio():
 
                     WHERE f.mes_referencia >= %s
                     AND f.mes_referencia < %s
+                    AND pc.usuario_id = %s
+                    AND f.usuario_id = %s
+                    AND cc.usuario_id = %s
 
                 ) AS movimentacoes
 
@@ -412,15 +856,21 @@ def inicio():
                 ON g.categoria_id = oc.categoria_id
 
             WHERE oc.mes_referencia = %s
+            AND oc.usuario_id = %s
 
             ORDER BY c.nome
 
         """, (
             inicio_mes,
             proximo_mes,
+            usuario_id,
             inicio_mes,
             proximo_mes,
-            inicio_mes
+            usuario_id,
+            usuario_id,
+            usuario_id,
+            inicio_mes,
+            usuario_id
         ))
         
          # Recupera os resultados da consulta
@@ -498,7 +948,7 @@ def inicio():
         # CONSULTA AS ÚLTIMAS MOVIMENTAÇÕES
         # =====================================
 
-        cursor.execute("""
+                cursor.execute("""
             SELECT
                 tipo_movimentacao,
                 descricao,
@@ -518,6 +968,8 @@ def inicio():
 
                 FROM receitas r
 
+                WHERE r.usuario_id = %s
+
                 UNION ALL
 
                 SELECT
@@ -533,13 +985,18 @@ def inicio():
                 INNER JOIN categorias c
                     ON c.id = d.categoria_id
 
+                WHERE d.usuario_id = %s
+
             ) AS movimentacoes
 
             ORDER BY data_movimentacao DESC, ordem_id DESC
 
             LIMIT 10
-        """)
 
+        """, (
+            usuario_id,
+            usuario_id
+        ))
         movimentacoes = cursor.fetchall()
 
 
