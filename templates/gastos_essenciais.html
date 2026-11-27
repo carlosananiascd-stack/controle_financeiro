@@ -135,6 +135,7 @@
 
 
             <form method="POST" class="income-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_auth_token }}">
 
                 <div class="form-grid">
 
@@ -349,6 +350,7 @@
             style="margin: 0; padding: 0; display: flex; align-items: center;"
             onsubmit="return confirm('Tem certeza de que deseja excluir esta despesa essencial?');"
         >
+                <input type="hidden" name="csrf_token" value="{{ csrf_auth_token }}">
 
             <input type="hidden" name="tipo_categoria" value="ESSENCIAL">
 

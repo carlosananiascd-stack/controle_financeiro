@@ -335,6 +335,7 @@
     </div>
 
     <form method="POST" class="income-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_auth_token }}">
 
         <div class="form-grid">
 
@@ -445,6 +446,7 @@
             action="{{ url_for('registrar_compra_cartao') }}"
             class="purchase-form"
         >
+                <input type="hidden" name="csrf_token" value="{{ csrf_auth_token }}">
 
             <div class="purchase-field">
                 <label for="cartao_id">Cartão</label>
@@ -729,6 +731,7 @@
         style="margin: 0; padding: 0; display: flex; align-items: center;"
         onsubmit="return confirm('Tem certeza de que deseja excluir esta compra? As parcelas também serão removidas.');"
     >
+                <input type="hidden" name="csrf_token" value="{{ csrf_auth_token }}">
 
         <button
             type="submit"
@@ -906,6 +909,7 @@
             action="{{ url_for('registrar_pagamento_fatura') }}"
             class="invoice-payment-form"
         >
+                <input type="hidden" name="csrf_token" value="{{ csrf_auth_token }}">
 
             <!-- Identifica a fatura que receberá o pagamento -->
             <input
@@ -1160,6 +1164,7 @@
             onsubmit="return confirm('Tem certeza que deseja excluir este cartão?');"
             style="margin: 0;"
         >
+                <input type="hidden" name="csrf_token" value="{{ csrf_auth_token }}">
             <button
                 type="submit"
                 class="primary-button"

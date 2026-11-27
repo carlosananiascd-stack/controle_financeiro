@@ -267,6 +267,7 @@ def cadastro_usuario():
 
         conexao = None
         cursor = None
+        bloqueio_cadastro_adquirido = False
 
         try:
 
@@ -315,6 +316,13 @@ def cadastro_usuario():
             conexao = conectar()
 
             cursor = conexao.cursor(dictionary=True)
+
+            # Serializa cadastros para que somente uma requisição seja a primeira.
+            cursor.execute("SELECT GET_LOCK('meu_financeiro_registro_usuario', 15) AS obtido")
+            bloqueio = cursor.fetchone()
+            if not bloqueio or bloqueio["obtido"] != 1:
+                raise ValueError("Não foi possível iniciar o cadastro. Tente novamente.")
+            bloqueio_cadastro_adquirido = True
 
             # Verifica se o e-mail já está cadastrado
             cursor.execute("""
@@ -417,6 +425,13 @@ def cadastro_usuario():
                 erro = "Não foi possível realizar o cadastro."
 
         finally:
+
+            if cursor is not None and bloqueio_cadastro_adquirido:
+                try:
+                    cursor.execute("SELECT RELEASE_LOCK('meu_financeiro_registro_usuario')")
+                    cursor.fetchone()
+                except Error:
+                    pass
 
             if cursor is not None:
                 cursor.close()
@@ -592,23 +607,28 @@ def exigir_autenticacao():
             url_for("login_usuario")
         )
 
+    # Exige um token CSRF válido em todas as operações POST
+    # das rotas protegidas por autenticação.
+    if request.method == "POST" and not validar_token_csrf():
+
+        return (
+            "Solicitação inválida ou formulário expirado. "
+            "Atualize a página e tente novamente.",
+            400
+        )
+
 # =====================================
 # PÁGINA INICIAL
 # =====================================
 
 @app.route("/")
 def inicio():
-
-    # Verifica se existe um usuário autenticado
+    # Identifica e valida o usuário conectado
     usuario_id = session.get("usuario_id")
-
     if not usuario_id:
         return redirect(url_for("login_usuario"))
-    
-    # Identifica o mês atual
 
     hoje = date.today()
-
     inicio_mes = hoje.replace(day=1)
 
     if hoje.month == 12:
@@ -622,306 +642,174 @@ def inicio():
         "Julho", "Agosto", "Setembro",
         "Outubro", "Novembro", "Dezembro"
     ]
-
     mes_atual = f"{meses[hoje.month - 1]} de {hoje.year}"
 
     conexao = None
     cursor = None
-
-    # Lista os alertas que serão exibidos no painel
     alertas_orcamento = []
-    
+
     try:
-
-        # Conecta ao MySQL
-
         conexao = conectar()
-
         cursor = conexao.cursor(dictionary=True)
 
-
-        # =====================================
-        # CONSULTA AS RECEITAS DO MÊS
-        # =====================================
-
+        # Receitas do mês pertencentes ao usuário
         cursor.execute("""
             SELECT COALESCE(SUM(valor), 0) AS total
             FROM receitas
             WHERE data_recebimento >= %s
-            AND data_recebimento < %s
-            AND usuario_id = %s
-        """, (
-            inicio_mes,
-            proximo_mes,
-            usuario_id
-        ))
-
+              AND data_recebimento < %s
+              AND usuario_id = %s
+        """, (inicio_mes, proximo_mes, usuario_id))
         receitas_total = cursor.fetchone()["total"] or Decimal("0.00")
 
-
-                # =====================================
-        # CONSULTA AS DESPESAS POR CATEGORIA
-        # =====================================
-
+        # Despesas diretas e parcelas de cartão por tipo de categoria
         cursor.execute("""
             SELECT
                 c.tipo,
                 COALESCE(SUM(m.valor), 0) AS total
-
             FROM (
-
-                SELECT
-                    d.categoria_id,
-                    d.valor
-
+                SELECT d.categoria_id, d.valor
                 FROM despesas d
-
                 WHERE d.data_despesa >= %s
                   AND d.data_despesa < %s
                   AND d.usuario_id = %s
 
                 UNION ALL
 
-                SELECT
-                    cc.categoria_id,
-                    pc.valor
-
+                SELECT cc.categoria_id, pc.valor
                 FROM parcelas_cartao pc
-
                 INNER JOIN faturas f
                     ON f.id = pc.fatura_id
-
                 INNER JOIN compras_cartao cc
                     ON cc.id = pc.compra_id
-
                 WHERE f.mes_referencia >= %s
                   AND f.mes_referencia < %s
                   AND pc.usuario_id = %s
                   AND f.usuario_id = %s
                   AND cc.usuario_id = %s
-
             ) AS m
-
             INNER JOIN categorias c
                 ON c.id = m.categoria_id
-
             GROUP BY c.tipo
-
         """, (
-            inicio_mes,
-            proximo_mes,
-            usuario_id,
-            inicio_mes,
-            proximo_mes,
-            usuario_id,
-            usuario_id,
-            usuario_id
+            inicio_mes, proximo_mes, usuario_id,
+            inicio_mes, proximo_mes, usuario_id, usuario_id, usuario_id
         ))
-
         categorias = cursor.fetchall()
 
         essenciais = Decimal("0.00")
         nao_essenciais = Decimal("0.00")
-
         for categoria in categorias:
-
             if categoria["tipo"] == "ESSENCIAL":
-                essenciais = categoria["total"]
-
+                essenciais = categoria["total"] or Decimal("0.00")
             elif categoria["tipo"] == "NAO_ESSENCIAL":
-                nao_essenciais = categoria["total"]
+                nao_essenciais = categoria["total"] or Decimal("0.00")
 
-
-        # =====================================
-        # CONSULTA AS PARCELAS DOS CARTÕES
-        # =====================================
-
-                cursor.execute("""
+        # Total das parcelas de cartões do usuário no mês
+        cursor.execute("""
             SELECT COALESCE(SUM(pc.valor), 0) AS total
-
             FROM parcelas_cartao pc
-
             INNER JOIN faturas f
                 ON f.id = pc.fatura_id
-
             INNER JOIN compras_cartao cc
                 ON cc.id = pc.compra_id
-
             WHERE f.mes_referencia >= %s
-            AND f.mes_referencia < %s
-
-            AND pc.usuario_id = %s
-            AND f.usuario_id = %s
-            AND cc.usuario_id = %s
-
+              AND f.mes_referencia < %s
+              AND pc.usuario_id = %s
+              AND f.usuario_id = %s
+              AND cc.usuario_id = %s
         """, (
-            inicio_mes,
-            proximo_mes,
-            usuario_id,
-            usuario_id,
-            usuario_id
+            inicio_mes, proximo_mes,
+            usuario_id, usuario_id, usuario_id
         ))
-
         compras_cartao = cursor.fetchone()["total"] or Decimal("0.00")
 
-
-        # =====================================
-        # CALCULA O RESULTADO FINANCEIRO
-        # =====================================
-
+        # Resultado financeiro do mês
         despesas_total = essenciais + nao_essenciais
-
         resultado_mes = receitas_total - despesas_total
 
-
-  
-        # =====================================
-        # CALCULA O GRÁFICO
-        # =====================================
-
+        # Gráfico de despesas
         if despesas_total > 0:
-
             essenciais_graus = float(
                 (essenciais / despesas_total) * Decimal("360")
             )
-
             grafico_despesas = (
                 f"conic-gradient("
                 f"#16A36A 0deg {essenciais_graus}deg, "
                 f"#E9A23B {essenciais_graus}deg 360deg)"
             )
-
         else:
+            grafico_despesas = "conic-gradient(#E8EDF3 0deg 360deg)"
 
-            grafico_despesas = (
-                "conic-gradient(#E8EDF3 0deg 360deg)"
-            )
-
-
-                # =====================================
-        # CONSULTA OS ORÇAMENTOS DO MÊS
-        # =====================================
-
+        # Orçamentos do mês e gastos associados às categorias
         cursor.execute("""
             SELECT
                 c.nome AS categoria,
                 oc.valor_orcado,
                 COALESCE(g.total_gasto, 0) AS total_gasto
-
             FROM orcamentos_categoria oc
-
             INNER JOIN categorias c
                 ON c.id = oc.categoria_id
-
             LEFT JOIN (
-
                 SELECT
                     movimentacoes.categoria_id,
                     SUM(movimentacoes.valor) AS total_gasto
-
                 FROM (
-
-                    SELECT
-                        d.categoria_id,
-                        d.valor
-
+                    SELECT d.categoria_id, d.valor
                     FROM despesas d
-
                     WHERE d.data_despesa >= %s
-                    AND d.data_despesa < %s
-                    AND d.usuario_id = %s
+                      AND d.data_despesa < %s
+                      AND d.usuario_id = %s
 
                     UNION ALL
 
-                    SELECT
-                        cc.categoria_id,
-                        pc.valor
-
+                    SELECT cc.categoria_id, pc.valor
                     FROM parcelas_cartao pc
-
                     INNER JOIN faturas f
                         ON f.id = pc.fatura_id
-
                     INNER JOIN compras_cartao cc
                         ON cc.id = pc.compra_id
-
                     WHERE f.mes_referencia >= %s
-                    AND f.mes_referencia < %s
-                    AND pc.usuario_id = %s
-                    AND f.usuario_id = %s
-                    AND cc.usuario_id = %s
-
+                      AND f.mes_referencia < %s
+                      AND pc.usuario_id = %s
+                      AND f.usuario_id = %s
+                      AND cc.usuario_id = %s
                 ) AS movimentacoes
-
                 GROUP BY movimentacoes.categoria_id
-
             ) AS g
-
                 ON g.categoria_id = oc.categoria_id
-
             WHERE oc.mes_referencia = %s
-            AND oc.usuario_id = %s
-
+              AND oc.usuario_id = %s
             ORDER BY c.nome
-
         """, (
-            inicio_mes,
-            proximo_mes,
-            usuario_id,
-            inicio_mes,
-            proximo_mes,
-            usuario_id,
-            usuario_id,
-            usuario_id,
-            inicio_mes,
-            usuario_id
+            inicio_mes, proximo_mes, usuario_id,
+            inicio_mes, proximo_mes, usuario_id, usuario_id, usuario_id,
+            inicio_mes, usuario_id
         ))
-        
-         # Recupera os resultados da consulta
         orcamentos_painel = cursor.fetchall()
 
-        # =====================================
-        # IDENTIFICA OS ALERTAS DO ORÇAMENTO
-        # =====================================
-
+        # Calcula os alertas dos orçamentos
         for orcamento in orcamentos_painel:
+            valor = Decimal(str(orcamento["valor_orcado"] or 0))
+            gasto = Decimal(str(orcamento["total_gasto"] or 0))
 
-            valor = Decimal(
-                str(orcamento["valor_orcado"] or 0)
-            )
-
-            gasto = Decimal(
-                str(orcamento["total_gasto"] or 0)
-            )
-
-            # Calcula o percentual utilizado
             if valor > 0:
                 percentual = (gasto / valor) * Decimal("100")
             else:
                 percentual = Decimal("0.00")
 
-            percentual_formatado = (
-                f"{percentual:.1f}".replace(".", ",")
-            )
+            percentual_formatado = f"{percentual:.1f}".replace(".", ",")
 
-            # Verifica se o orçamento foi atingido ou ultrapassado
             if percentual >= Decimal("100"):
-
                 if gasto > valor:
-
                     titulo_alerta = "Orçamento ultrapassado"
-
                     mensagem_alerta = (
                         f"Você já gastou {formatar_moeda(gasto)} "
                         f"na categoria {orcamento['categoria']}, "
-                        f"ultrapassando o limite de "
-                        f"{formatar_moeda(valor)}."
+                        f"ultrapassando o limite de {formatar_moeda(valor)}."
                     )
-
                 else:
-
                     titulo_alerta = "Orçamento atingido"
-
                     mensagem_alerta = (
                         f"Você atingiu 100% do orçamento de "
                         f"{orcamento['categoria']}."
@@ -933,10 +821,7 @@ def inicio():
                     "mensagem": mensagem_alerta,
                     "classe": "excedido"
                 })
-
-            # Verifica se chegou a 80%
             elif percentual >= Decimal("80"):
-
                 alertas_orcamento.append({
                     "categoria": orcamento["categoria"],
                     "titulo": "Atenção ao orçamento",
@@ -946,22 +831,16 @@ def inicio():
                     ),
                     "classe": "atencao"
                 })
-                
 
-        # =====================================
-        # CONSULTA AS ÚLTIMAS MOVIMENTAÇÕES
-        # =====================================
-
-                cursor.execute("""
+        # Últimas receitas e despesas do usuário
+        cursor.execute("""
             SELECT
                 tipo_movimentacao,
                 descricao,
                 valor,
                 data_movimentacao,
                 categoria
-
             FROM (
-
                 SELECT
                     'RECEITA' AS tipo_movimentacao,
                     r.descricao,
@@ -969,9 +848,7 @@ def inicio():
                     r.data_recebimento AS data_movimentacao,
                     'Receita' AS categoria,
                     r.id AS ordem_id
-
                 FROM receitas r
-
                 WHERE r.usuario_id = %s
 
                 UNION ALL
@@ -983,55 +860,30 @@ def inicio():
                     d.data_despesa AS data_movimentacao,
                     c.nome AS categoria,
                     d.id AS ordem_id
-
                 FROM despesas d
-
                 INNER JOIN categorias c
                     ON c.id = d.categoria_id
-
                 WHERE d.usuario_id = %s
-
             ) AS movimentacoes
-
             ORDER BY data_movimentacao DESC, ordem_id DESC
-
             LIMIT 10
-
-        """, (
-            usuario_id,
-            usuario_id
-        ))
+        """, (usuario_id, usuario_id))
         movimentacoes = cursor.fetchall()
 
-
-        # =====================================
-        # FORMATA AS MOVIMENTAÇÕES
-        # =====================================
-
+        # Formata as movimentações para o painel
         for movimentacao in movimentacoes:
-
             movimentacao["valor_formatado"] = formatar_moeda(
                 movimentacao["valor"]
             )
-
             movimentacao["data_formatada"] = (
                 movimentacao["data_movimentacao"].strftime("%d/%m/%Y")
             )
-
             if movimentacao["tipo_movimentacao"] == "RECEITA":
-
                 movimentacao["tipo_label"] = "Receita"
                 movimentacao["sinal"] = "+"
-
             else:
-
                 movimentacao["tipo_label"] = "Despesa"
                 movimentacao["sinal"] = "-"
-
-
-        # =====================================
-        # ENVIA OS DADOS PARA O HTML
-        # =====================================
 
         return render_template(
             "index.html",
@@ -1047,12 +899,9 @@ def inicio():
             alertas_orcamento=alertas_orcamento
         )
 
-
     finally:
-        # Fecha o cursor e a conexão
         if cursor is not None:
             cursor.close()
-
         if conexao is not None and conexao.is_connected():
             conexao.close()
 
@@ -1549,7 +1398,7 @@ def gerenciar_gastos_essenciais():
 
     mensagem = None
     erro = None
-    
+
      # Identifica o usuário conectado
     usuario_id = session.get("usuario_id")
 
@@ -1810,7 +1659,7 @@ def gerenciar_gastos_essenciais():
 def gerenciar_gastos_nao_essenciais():
     mensagem = None
     erro = None
-    
+
     # Identifica o usuário conectado
     usuario_id = session.get("usuario_id")
 
@@ -2079,8 +1928,8 @@ def editar_despesa(despesa_id):
     despesa = None
     categorias = []
     erro = None
-    tipo_categoria = None 
-    
+    tipo_categoria = None
+
     # Identifica o usuário conectado
     usuario_id = session.get("usuario_id")
 
@@ -2269,7 +2118,7 @@ def excluir_despesa(despesa_id):
 
     conexao = None
     cursor = None
-    
+
     # Identifica o usuário conectado
     usuario_id = session.get("usuario_id")
 
@@ -2373,83 +2222,59 @@ def excluir_despesa(despesa_id):
 
 @app.route("/cartoes", methods=["GET", "POST"])
 def gerenciar_cartoes():
-
+    usuario_id = session.get("usuario_id")
     mensagem = None
     erro = None
-    
-    # Identifica o usuário conectado
-    usuario_id = session.get("usuario_id")
-    
-    # Filtros do histórico de compras
+
     filtro_cartao = request.args.get("filtro_cartao", "").strip()
     filtro_data_inicial = request.args.get("data_inicial", "").strip()
     filtro_data_final = request.args.get("data_final", "").strip()
-
     filtro_cartao_id = None
     filtro_data_inicial_obj = None
     filtro_data_final_obj = None
 
-    # Processa o formulário quando enviado
+    # Cadastro de um cartão novo, sempre vinculado ao usuário da sessão.
     if request.method == "POST":
-
-        nome = request.form.get("nome", "").strip()
-        bandeira = request.form.get("bandeira", "")
-        ultimos_quatro = request.form.get("ultimos_quatro", "").strip()
-        limite_texto = request.form.get("limite", "")
-        dia_fechamento_texto = request.form.get("dia_fechamento", "")
-        dia_vencimento_texto = request.form.get("dia_vencimento", "")
-
         conexao = None
         cursor = None
-
         try:
+            nome = request.form.get("nome", "").strip()
+            bandeira = request.form.get("bandeira", "")
+            ultimos_quatro = request.form.get("ultimos_quatro", "").strip()
+            limite_texto = request.form.get("limite", "")
+            dia_fechamento_texto = request.form.get("dia_fechamento", "")
+            dia_vencimento_texto = request.form.get("dia_vencimento", "")
 
-            # Valida o nome
             if not nome:
                 raise ValueError("Informe o nome do cartão.")
 
-            # Valida a bandeira
             bandeiras_validas = [
-                "Visa",
-                "Mastercard",
-                "Elo",
-                "American Express",
-                "Hipercard",
-                "Outra"
+                "Visa", "Mastercard", "Elo", "American Express",
+                "Hipercard", "Outra"
             ]
-
             if bandeira not in bandeiras_validas:
                 raise ValueError("Selecione uma bandeira válida.")
 
-            # Valida os últimos quatro dígitos
             if len(ultimos_quatro) != 4 or not ultimos_quatro.isdigit():
                 raise ValueError("Informe exatamente quatro números.")
 
-            # Converte e valida o limite
             limite = converter_valor(limite_texto)
-
             if limite <= 0:
                 raise ValueError("O limite precisa ser maior que zero.")
 
-            # Converte os dias
             try:
                 dia_fechamento = int(dia_fechamento_texto)
                 dia_vencimento = int(dia_vencimento_texto)
             except ValueError:
                 raise ValueError("Informe os dias de fechamento e vencimento.")
 
-            # Valida os dias
             if not 1 <= dia_fechamento <= 31:
                 raise ValueError("O fechamento deve ser entre 1 e 31.")
-
             if not 1 <= dia_vencimento <= 31:
                 raise ValueError("O vencimento deve ser entre 1 e 31.")
 
-            # Conecta ao banco de dados
             conexao = conectar()
             cursor = conexao.cursor()
-
-                        # Salva o cartão vinculado ao usuário conectado
             cursor.execute("""
                 INSERT INTO cartoes (
                     usuario_id,
@@ -2471,48 +2296,37 @@ def gerenciar_cartoes():
                 dia_fechamento,
                 dia_vencimento
             ))
-
             conexao.commit()
-
-            return redirect(
-                url_for("gerenciar_cartoes", salvo="1")
-            )
+            return redirect(url_for("gerenciar_cartoes", salvo="1"))
 
         except (InvalidOperation, ValueError) as erro_validacao:
-
             erro = str(erro_validacao)
-
-        except Error as erro_banco:
-
-            print("Erro ao cadastrar cartão:", erro_banco)
-
             if conexao is not None and conexao.is_connected():
                 conexao.rollback()
-
+        except Error as erro_banco:
+            print("Erro ao cadastrar cartão:", erro_banco)
+            if conexao is not None and conexao.is_connected():
+                conexao.rollback()
             erro = "Não foi possível cadastrar o cartão."
-
         finally:
-
             if cursor is not None:
                 cursor.close()
-
             if conexao is not None and conexao.is_connected():
                 conexao.close()
 
-        # Consulta os cartões cadastrados
-    conexao = None
-    cursor = None
     cartoes = []
     categorias = []
     compras = []
     faturas = []
     pagamentos = []
 
+    conexao = None
+    cursor = None
     try:
-
         conexao = conectar()
         cursor = conexao.cursor(dictionary=True)
 
+        # Cartões do usuário e totais calculados somente com seus próprios registros.
         cursor.execute("""
             SELECT
                 c.id,
@@ -2523,43 +2337,31 @@ def gerenciar_cartoes():
                 c.dia_fechamento,
                 c.dia_vencimento,
                 c.ativo,
-
                 COALESCE((
                     SELECT SUM(pc.valor)
                     FROM parcelas_cartao pc
-
                     INNER JOIN faturas f
                         ON f.id = pc.fatura_id
-
+                       AND f.cartao_id = c.id
+                       AND f.usuario_id = %s
                     INNER JOIN compras_cartao cc
                         ON cc.id = pc.compra_id
-
-                    WHERE f.cartao_id = c.id
-                      AND pc.usuario_id = %s
-                      AND f.usuario_id = %s
-                      AND cc.usuario_id = %s
-
+                       AND cc.cartao_id = c.id
+                       AND cc.usuario_id = %s
+                    WHERE pc.usuario_id = %s
                 ), 0) AS total_parcelas,
-
                 COALESCE((
                     SELECT SUM(pf.valor)
                     FROM pagamentos_fatura pf
-
                     INNER JOIN faturas f
                         ON f.id = pf.fatura_id
-
-                    WHERE f.cartao_id = c.id
-                      AND pf.usuario_id = %s
-                      AND f.usuario_id = %s
-
+                       AND f.cartao_id = c.id
+                       AND f.usuario_id = %s
+                    WHERE pf.usuario_id = %s
                 ), 0) AS total_pago
-
             FROM cartoes c
-
             WHERE c.usuario_id = %s
-
             ORDER BY c.ativo DESC, c.nome ASC
-
         """, (
             usuario_id,
             usuario_id,
@@ -2568,39 +2370,27 @@ def gerenciar_cartoes():
             usuario_id,
             usuario_id
         ))
-
         cartoes = cursor.fetchall()
-        
-                        # Valida os filtros selecionados
+
+        # Valida filtros do histórico. O ID selecionado precisa estar na lista do usuário.
         try:
-
             if filtro_cartao:
-
                 if not filtro_cartao.isdigit():
                     raise ValueError("Selecione um cartão válido.")
-
                 filtro_cartao_id = int(filtro_cartao)
-
-                ids_cartoes = {
-                    int(cartao["id"]) for cartao in cartoes
-                }
-
+                ids_cartoes = {int(cartao["id"]) for cartao in cartoes}
                 if filtro_cartao_id not in ids_cartoes:
                     raise ValueError("O cartão selecionado não existe.")
 
             if filtro_data_inicial:
                 try:
-                    filtro_data_inicial_obj = date.fromisoformat(
-                        filtro_data_inicial
-                    )
+                    filtro_data_inicial_obj = date.fromisoformat(filtro_data_inicial)
                 except ValueError:
                     raise ValueError("Informe uma data inicial válida.")
 
             if filtro_data_final:
                 try:
-                    filtro_data_final_obj = date.fromisoformat(
-                        filtro_data_final
-                    )
+                    filtro_data_final_obj = date.fromisoformat(filtro_data_final)
                 except ValueError:
                     raise ValueError("Informe uma data final válida.")
 
@@ -2609,47 +2399,28 @@ def gerenciar_cartoes():
                 and filtro_data_final_obj
                 and filtro_data_inicial_obj > filtro_data_final_obj
             ):
-                raise ValueError(
-                    "A data inicial não pode ser posterior à data final."
-                )
-
+                raise ValueError("A data inicial não pode ser posterior à data final.")
         except ValueError as erro_filtro:
-
-            erro = str(erro_filtro)
+            erro = erro or str(erro_filtro)
             filtro_cartao_id = None
             filtro_data_inicial_obj = None
             filtro_data_final_obj = None
 
-        # Monta as condições da pesquisa
-        # Exibe somente compras e cartões do usuário conectado
-        condicoes_compras = [
-            "cc.usuario_id = %s",
-            "c.usuario_id = %s"
-        ]
-
-        parametros_compras = [
-            usuario_id,
-            usuario_id
-        ]
+        # Histórico de compras: tanto a compra quanto o cartão precisam ser do usuário.
+        condicoes_compras = ["cc.usuario_id = %s", "c.usuario_id = %s"]
+        parametros_compras = [usuario_id, usuario_id]
 
         if filtro_cartao_id is not None:
             condicoes_compras.append("cc.cartao_id = %s")
             parametros_compras.append(filtro_cartao_id)
-
         if filtro_data_inicial_obj is not None:
             condicoes_compras.append("cc.data_compra >= %s")
             parametros_compras.append(filtro_data_inicial_obj)
-
         if filtro_data_final_obj is not None:
             condicoes_compras.append("cc.data_compra <= %s")
             parametros_compras.append(filtro_data_final_obj)
 
-        where_compras = ""
-
-        if condicoes_compras:
-            where_compras = "WHERE " + " AND ".join(condicoes_compras)
-
-        # Consulta as compras conforme os filtros
+        where_compras = "WHERE " + " AND ".join(condicoes_compras)
         cursor.execute(f"""
             SELECT
                 cc.id,
@@ -2662,26 +2433,18 @@ def gerenciar_cartoes():
                 c.ultimos_quatro,
                 cat.nome AS categoria_nome,
                 cat.tipo AS categoria_tipo
-
             FROM compras_cartao cc
-
             INNER JOIN cartoes c
                 ON c.id = cc.cartao_id
-
             INNER JOIN categorias cat
                 ON cat.id = cc.categoria_id
-
             {where_compras}
-
             ORDER BY cc.data_compra DESC, cc.id DESC
-
             LIMIT 50
         """, tuple(parametros_compras))
-
         compras = cursor.fetchall()
-        
-        # Consulta as faturas, parcelas e pagamentos
-        
+
+        # Faturas e totais de parcelas/pagamentos somente do usuário conectado.
         cursor.execute("""
             SELECT
                 f.id,
@@ -2691,70 +2454,37 @@ def gerenciar_cartoes():
                 f.mes_referencia,
                 f.data_fechamento,
                 f.data_vencimento,
-
-                COALESCE(parcelas.total_fatura, 0)
-                    AS total_fatura,
-
-                COALESCE(pagamentos.total_pago, 0)
-                    AS total_pago
-
+                COALESCE(parcelas.total_fatura, 0) AS total_fatura,
+                COALESCE(pagamentos.total_pago, 0) AS total_pago
             FROM faturas f
-
             INNER JOIN cartoes c
                 ON c.id = f.cartao_id
-
+               AND c.usuario_id = %s
             LEFT JOIN (
-                SELECT
-                    fatura_id,
-                    SUM(valor) AS total_fatura
+                SELECT fatura_id, SUM(valor) AS total_fatura
                 FROM parcelas_cartao
                 WHERE usuario_id = %s
                 GROUP BY fatura_id
             ) parcelas
                 ON parcelas.fatura_id = f.id
-
             LEFT JOIN (
-                SELECT
-                    fatura_id,
-                    SUM(valor) AS total_pago
+                SELECT fatura_id, SUM(valor) AS total_pago
                 FROM pagamentos_fatura
                 WHERE usuario_id = %s
                 GROUP BY fatura_id
             ) pagamentos
                 ON pagamentos.fatura_id = f.id
-
             WHERE f.usuario_id = %s
-              AND c.usuario_id = %s
-
-            ORDER BY
-                f.data_vencimento ASC,
-                c.nome ASC
-
+            ORDER BY f.data_vencimento ASC, c.nome ASC
             LIMIT 36
-
-        """, (
-            usuario_id,
-            usuario_id,
-            usuario_id,
-            usuario_id
-        ))
-
+        """, (usuario_id, usuario_id, usuario_id, usuario_id))
         faturas = cursor.fetchall()
-        
-                # Identifica os IDs das faturas consultadas
-        fatura_ids = [
-            fatura["id"] for fatura in faturas
-        ]
 
-        # Busca os pagamentos somente dessas faturas
+        # Só executa a consulta de pagamentos quando houver faturas do usuário.
+        fatura_ids = [fatura["id"] for fatura in faturas]
         if fatura_ids:
-
-            # Cria um marcador SQL para cada ID
-            marcadores = ", ".join(
-                ["%s"] * len(fatura_ids)
-            )
-
-        cursor.execute(f"""
+            marcadores = ", ".join(["%s"] * len(fatura_ids))
+            cursor.execute(f"""
                 SELECT
                     id,
                     fatura_id,
@@ -2762,192 +2492,99 @@ def gerenciar_cartoes():
                     data_pagamento,
                     forma_pagamento,
                     observacoes
-
                 FROM pagamentos_fatura
-
                 WHERE fatura_id IN ({marcadores})
                   AND usuario_id = %s
-
                 ORDER BY data_pagamento DESC, id DESC
-
             """, tuple(fatura_ids) + (usuario_id,))
+            pagamentos = cursor.fetchall()
 
-        pagamentos = cursor.fetchall()
-        
-
-        # Consulta as categorias disponíveis para compras
+        # Catálogo de categorias compartilhado entre os usuários.
         cursor.execute("""
             SELECT id, nome, tipo
             FROM categorias
             WHERE ativa = TRUE
-            AND tipo IN ('ESSENCIAL', 'NAO_ESSENCIAL')
+              AND tipo IN ('ESSENCIAL', 'NAO_ESSENCIAL')
             ORDER BY tipo, nome
         """)
-
         categorias = cursor.fetchall()
 
     except Error as erro_banco:
-
         print("Erro ao consultar cartões:", erro_banco)
-
         erro = erro or "Não foi possível consultar os cartões."
-
     finally:
-
         if cursor is not None:
             cursor.close()
-
         if conexao is not None and conexao.is_connected():
             conexao.close()
 
-       # Formata os limites para exibição
-    for cartao in cartoes:
-        cartao["limite_formatado"] = formatar_moeda(
-            cartao["limite"]
-        )
-        
-            # =====================================
-    # CALCULA OS LIMITES DOS CARTÕES
-    # =====================================
-
+    # Formata limites e calcula disponibilidade de cada cartão.
     limite_total_cartoes = Decimal("0.00")
     comprometido_total_cartoes = Decimal("0.00")
 
     for cartao in cartoes:
-
-        # Converte os valores para Decimal
         limite = Decimal(str(cartao["limite"] or 0))
+        total_parcelas = Decimal(str(cartao["total_parcelas"] or 0))
+        total_pago = Decimal(str(cartao["total_pago"] or 0))
 
-        total_parcelas = Decimal(
-            str(cartao["total_parcelas"] or 0)
-        )
-
-        total_pago = Decimal(
-            str(cartao["total_pago"] or 0)
-        )
-
-        # Calcula o valor ainda comprometido
-        comprometido = total_parcelas - total_pago
-
-        if comprometido < 0:
-            comprometido = Decimal("0.00")
-
-        # Calcula o limite disponível
+        comprometido = max(total_parcelas - total_pago, Decimal("0.00"))
         disponivel = limite - comprometido
 
-        # Calcula o percentual utilizado
         if limite > 0:
-
-            percentual = (
-                comprometido / limite
-            ) * Decimal("100")
-
-            percentual = percentual.quantize(
-                Decimal("0.1"),
-                rounding=ROUND_HALF_UP
-            )
-
+            percentual = (comprometido / limite) * Decimal("100")
+            percentual = percentual.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
         else:
             percentual = Decimal("0.0")
 
-        # Classifica a utilização do limite
         if percentual >= Decimal("100"):
-
             if comprometido > limite:
-                status_limite = "Limite excedido"
-                classe_limite = "over-limit"
+                status_limite, classe_limite = "Limite excedido", "over-limit"
             else:
-                status_limite = "Limite atingido"
-                classe_limite = "critical"
-
+                status_limite, classe_limite = "Limite atingido", "critical"
         elif percentual >= Decimal("95"):
-            status_limite = "Crítico"
-            classe_limite = "critical"
-
+            status_limite, classe_limite = "Crítico", "critical"
         elif percentual >= Decimal("85"):
-            status_limite = "Alto"
-            classe_limite = "high"
-
+            status_limite, classe_limite = "Alto", "high"
         elif percentual >= Decimal("70"):
-            status_limite = "Atenção"
-            classe_limite = "attention"
-
+            status_limite, classe_limite = "Atenção", "attention"
         else:
-            status_limite = "Normal"
-            classe_limite = "normal"
+            status_limite, classe_limite = "Normal", "normal"
 
-        # Prepara os dados individuais do cartão
-        cartao["comprometido_formatado"] = formatar_moeda(
-            comprometido
-        )
-
-        cartao["disponivel_formatado"] = formatar_moeda(
-            disponivel
-        )
-
+        cartao["limite_formatado"] = formatar_moeda(limite)
+        cartao["comprometido_formatado"] = formatar_moeda(comprometido)
+        cartao["disponivel_formatado"] = formatar_moeda(disponivel)
         cartao["percentual_utilizado"] = float(percentual)
-
         cartao["status_limite"] = status_limite
         cartao["classe_limite"] = classe_limite
 
-        # Acumula os totais de todos os cartões
         limite_total_cartoes += limite
         comprometido_total_cartoes += comprometido
 
-    # Calcula o limite disponível total
-    disponivel_total_cartoes = (
-        limite_total_cartoes - comprometido_total_cartoes
-    )
-
-    # Calcula o percentual geral de utilização
+    disponivel_total_cartoes = limite_total_cartoes - comprometido_total_cartoes
     if limite_total_cartoes > 0:
-
         percentual_total_cartoes = (
-            comprometido_total_cartoes
-            / limite_total_cartoes
+            comprometido_total_cartoes / limite_total_cartoes
         ) * Decimal("100")
-
-        percentual_total_cartoes = (
-            percentual_total_cartoes.quantize(
-                Decimal("0.1"),
-                rounding=ROUND_HALF_UP
-            )
+        percentual_total_cartoes = percentual_total_cartoes.quantize(
+            Decimal("0.1"), rounding=ROUND_HALF_UP
         )
-
     else:
         percentual_total_cartoes = Decimal("0.0")
-        
-            # Formata as informações das compras
+
+    # Formata compras.
     for compra in compras:
-
-        compra["valor_formatado"] = formatar_moeda(
-            compra["valor_total"]
+        compra["valor_formatado"] = formatar_moeda(compra["valor_total"])
+        compra["data_formatada"] = compra["data_compra"].strftime("%d/%m/%Y")
+        compra["parcelamento_label"] = (
+            f'{compra["numero_parcelas"]} parcelas'
+            if compra["numero_parcelas"] > 1 else "À vista"
         )
-
-        compra["data_formatada"] = (
-            compra["data_compra"].strftime("%d/%m/%Y")
-        )
-
-        if compra["numero_parcelas"] > 1:
-            compra["parcelamento_label"] = (
-                f'{compra["numero_parcelas"]} parcelas'
-            )
-        else:
-            compra["parcelamento_label"] = "À vista"
-
         compra["categoria_tipo_label"] = (
-            "Essencial"
-            if compra["categoria_tipo"] == "ESSENCIAL"
+            "Essencial" if compra["categoria_tipo"] == "ESSENCIAL"
             else "Não essencial"
         )
-        
-            # Organiza os pagamentos por fatura
-            
-    pagamentos_por_fatura = {
-        fatura["id"]: [] for fatura in faturas
-    }
 
-    # Traduz as formas de pagamento
+    pagamentos_por_fatura = {fatura["id"]: [] for fatura in faturas}
     formas_pagamento = {
         "PIX": "PIX",
         "DEBITO": "Débito",
@@ -2956,181 +2593,87 @@ def gerenciar_cartoes():
         "BOLETO": "Boleto",
         "OUTRO": "Outro"
     }
-
-    # Prepara cada pagamento para exibição
     for pagamento in pagamentos:
-
-        pagamento["valor_formatado"] = formatar_moeda(
-            pagamento["valor"]
-        )
-
-        pagamento["data_formatada"] = (
-            pagamento["data_pagamento"].strftime("%d/%m/%Y")
-        )
-
+        pagamento["valor_formatado"] = formatar_moeda(pagamento["valor"])
+        pagamento["data_formatada"] = pagamento["data_pagamento"].strftime("%d/%m/%Y")
         pagamento["forma_label"] = formas_pagamento.get(
-            pagamento["forma_pagamento"],
-            pagamento["forma_pagamento"]
+            pagamento["forma_pagamento"], pagamento["forma_pagamento"]
         )
-
-        # Associa o pagamento à sua fatura
         if pagamento["fatura_id"] in pagamentos_por_fatura:
+            pagamentos_por_fatura[pagamento["fatura_id"]].append(pagamento)
 
-            pagamentos_por_fatura[
-                pagamento["fatura_id"]
-            ].append(pagamento)
-
-    # Entrega a lista de pagamentos para cada fatura
-    for fatura in faturas:
-
-        fatura["pagamentos"] = pagamentos_por_fatura[
-            fatura["id"]
-        ]
-        
-               # Formata as informações das faturas
     nomes_meses = [
-        "Janeiro", "Fevereiro", "Março",
-        "Abril", "Maio", "Junho",
-        "Julho", "Agosto", "Setembro",
-        "Outubro", "Novembro", "Dezembro"
+        "Janeiro", "Fevereiro", "Março", "Abril",
+        "Maio", "Junho", "Julho", "Agosto",
+        "Setembro", "Outubro", "Novembro", "Dezembro"
     ]
-
     hoje = date.today()
-
     for fatura in faturas:
-
-        total_fatura = (
-            fatura["total_fatura"] or Decimal("0.00")
+        fatura["pagamentos"] = pagamentos_por_fatura[fatura["id"]]
+        total_fatura = Decimal(str(fatura["total_fatura"] or 0))
+        total_pago = Decimal(str(fatura["total_pago"] or 0))
+        saldo_restante = max(total_fatura - total_pago, Decimal("0.00"))
+        percentual_pago = (
+            min((total_pago / total_fatura) * Decimal("100"), Decimal("100"))
+            if total_fatura > 0 else Decimal("0.0")
         )
 
-        total_pago = (
-            fatura["total_pago"] or Decimal("0.00")
-        )
-
-        saldo_restante = total_fatura - total_pago
-
-        if saldo_restante < 0:
-            saldo_restante = Decimal("0.00")
-            
         fatura["saldo_restante"] = saldo_restante
-            
-                    # Calcula o percentual já pago
-        if total_fatura > 0:
-            percentual_pago = (
-                total_pago / total_fatura
-            ) * Decimal("100")
-
-            percentual_pago = min(
-                percentual_pago,
-                Decimal("100")
-            )
-        else:
-            percentual_pago = Decimal("0.0")
-
         fatura["percentual_pago"] = float(
             percentual_pago.quantize(Decimal("0.1"))
         )
-            
-
-        # Formata os valores
-        fatura["total_formatado"] = formatar_moeda(
-            total_fatura
-        )
-
-        fatura["total_pago_formatado"] = formatar_moeda(
-            total_pago
-        )
-
-        fatura["saldo_formatado"] = formatar_moeda(
-            saldo_restante
-        )
-
-        # Formata o mês
+        fatura["total_formatado"] = formatar_moeda(total_fatura)
+        fatura["total_pago_formatado"] = formatar_moeda(total_pago)
+        fatura["saldo_formatado"] = formatar_moeda(saldo_restante)
         fatura["mes_formatado"] = (
             f'{nomes_meses[fatura["mes_referencia"].month - 1]} '
             f'de {fatura["mes_referencia"].year}'
         )
+        fatura["fechamento_formatado"] = fatura["data_fechamento"].strftime("%d/%m/%Y")
+        fatura["vencimento_formatado"] = fatura["data_vencimento"].strftime("%d/%m/%Y")
 
-        # Formata as datas
-        fatura["fechamento_formatado"] = (
-            fatura["data_fechamento"].strftime("%d/%m/%Y")
-        )
-
-        fatura["vencimento_formatado"] = (
-            fatura["data_vencimento"].strftime("%d/%m/%Y")
-        )
-
-        # Identifica a situação da fatura
         if total_fatura > 0 and saldo_restante == 0:
-            fatura["status"] = "QUITADA"
-            fatura["status_classe"] = "paid"
-
+            fatura["status"], fatura["status_classe"] = "QUITADA", "paid"
         elif fatura["data_vencimento"] < hoje and saldo_restante > 0:
-            fatura["status"] = "VENCIDA"
-            fatura["status_classe"] = "overdue"
-
+            fatura["status"], fatura["status_classe"] = "VENCIDA", "overdue"
         elif total_pago > 0:
-            fatura["status"] = "PARCIAL"
-            fatura["status_classe"] = "partial"
-
+            fatura["status"], fatura["status_classe"] = "PARCIAL", "partial"
         else:
-            fatura["status"] = "EM ABERTO"
-            fatura["status_classe"] = "open"
+            fatura["status"], fatura["status_classe"] = "EM ABERTO", "open"
 
-        # Separa os cartões ativos para o formulário de compras
-    cartoes_ativos = [
-        cartao for cartao in cartoes
-        if cartao["ativo"]
-    ]
+    cartoes_ativos = [cartao for cartao in cartoes if cartao["ativo"]]
 
-        # Mensagens da página
-        
+    # Mensagens da página.
     if request.args.get("cartao_atualizado") == "1":
         mensagem = "Cartão atualizado com sucesso!"
-
     elif request.args.get("erro_cartao_edicao"):
         erro = request.args.get("erro_cartao_edicao")
-
     elif request.args.get("cartao_excluido") == "1":
         mensagem = "Cartão excluído com sucesso!"
-
     elif request.args.get("erro_cartao_exclusao"):
         erro = request.args.get("erro_cartao_exclusao")
-        
+
     if request.args.get("compra_atualizada") == "1":
-
         mensagem = "Compra atualizada com sucesso e parcelas recalculadas!"
-
     elif request.args.get("erro_edicao"):
-
         erro = erro or request.args.get("erro_edicao")
-        
+
     if request.args.get("compra_excluida") == "1":
         mensagem = "Compra excluída com sucesso!"
-
     elif request.args.get("erro_exclusao"):
         erro = erro or request.args.get("erro_exclusao")
 
-    elif request.args.get("pagamento_salvo") == "1":
-        mensagem = "Pagamento registrado com sucesso!"    
-        
-        
     if request.args.get("pagamento_salvo") == "1":
         mensagem = "Pagamento registrado com sucesso!"
-
     elif request.args.get("erro_pagamento"):
         erro = erro or request.args.get("erro_pagamento")
-
     elif request.args.get("compra_salva") == "1":
         mensagem = "Compra cadastrada e parcelas distribuídas nas faturas!"
-
     elif request.args.get("erro_compra"):
         erro = erro or request.args.get("erro_compra")
-
     elif request.args.get("salvo") == "1":
         mensagem = "Cartão cadastrado com sucesso!"
 
-    # Retorna a página de cartões
     return render_template(
         "cartoes.html",
         cartoes=cartoes,
@@ -3149,9 +2692,8 @@ def gerenciar_cartoes():
         mensagem=mensagem,
         erro=erro
     )
-    
-    
-    
+
+
 # =====================================
 # EDIÇÃO DE CARTÕES
 # =====================================
@@ -3163,7 +2705,7 @@ def editar_cartao(cartao_id):
     cursor = None
     cartao = None
     erro = None
-    
+
     # Identifica o usuário conectado
     usuario_id = session.get("usuario_id")
 
@@ -3351,103 +2893,79 @@ def editar_cartao(cartao_id):
 
 @app.route("/cartoes/<int:cartao_id>/excluir", methods=["POST"])
 def excluir_cartao(cartao_id):
-
+    usuario_id = session.get("usuario_id")
     conexao = None
     cursor = None
 
     try:
-
         conexao = conectar()
         cursor = conexao.cursor(dictionary=True)
 
-        # Verifica se o cartão existe
         cursor.execute("""
             SELECT id, nome
             FROM cartoes
             WHERE id = %s
+              AND usuario_id = %s
             FOR UPDATE
-        """, (cartao_id,))
-
+        """, (cartao_id, usuario_id))
         cartao = cursor.fetchone()
-
         if cartao is None:
             raise ValueError("Cartão não encontrado.")
 
-        # Verifica se existem compras vinculadas
         cursor.execute("""
             SELECT id
             FROM compras_cartao
             WHERE cartao_id = %s
+              AND usuario_id = %s
             LIMIT 1
-        """, (cartao_id,))
-
-        compra = cursor.fetchone()
-
-        if compra is not None:
+        """, (cartao_id, usuario_id))
+        if cursor.fetchone() is not None:
             raise ValueError(
                 "Este cartão possui compras registradas. "
                 "Para preservar seu histórico financeiro, "
                 "não é possível excluí-lo. Você pode marcá-lo como inativo."
             )
 
-        # Verifica se existem faturas vinculadas
         cursor.execute("""
             SELECT id
             FROM faturas
             WHERE cartao_id = %s
+              AND usuario_id = %s
             LIMIT 1
-        """, (cartao_id,))
-
-        fatura = cursor.fetchone()
-
-        if fatura is not None:
+        """, (cartao_id, usuario_id))
+        if cursor.fetchone() is not None:
             raise ValueError(
                 "Este cartão possui faturas registradas e não pode ser excluído."
             )
 
-        # Exclui o cartão sem histórico vinculado
         cursor.execute("""
             DELETE FROM cartoes
             WHERE id = %s
-        """, (cartao_id,))
-
+              AND usuario_id = %s
+        """, (cartao_id, usuario_id))
         conexao.commit()
-
-        return redirect(
-            url_for("gerenciar_cartoes", cartao_excluido="1")
-        )
+        return redirect(url_for("gerenciar_cartoes", cartao_excluido="1"))
 
     except ValueError as erro_validacao:
-
         if conexao is not None and conexao.is_connected():
             conexao.rollback()
-
-        return redirect(
-            url_for(
-                "gerenciar_cartoes",
-                erro_cartao_exclusao=str(erro_validacao)
-            )
-        )
+        return redirect(url_for(
+            "gerenciar_cartoes",
+            erro_cartao_exclusao=str(erro_validacao)
+        ))
 
     except Error as erro_banco:
-
         print("Erro ao excluir cartão:", erro_banco)
-
         if conexao is not None and conexao.is_connected():
             conexao.rollback()
-
-        return redirect(
-            url_for(
-                "gerenciar_cartoes",
-                erro_cartao_exclusao="Não foi possível excluir o cartão."
-            )
-        )
+        return redirect(url_for(
+            "gerenciar_cartoes",
+            erro_cartao_exclusao="Não foi possível excluir o cartão."
+        ))
 
     finally:
-
         if cursor is not None:
             cursor.close()
-
         if conexao is not None and conexao.is_connected():
             conexao.close()
 
@@ -3458,12 +2976,11 @@ def excluir_cartao(cartao_id):
 
 @app.route("/compras-cartao", methods=["POST"])
 def registrar_compra_cartao():
-
+    usuario_id = session.get("usuario_id")
     conexao = None
     cursor = None
 
     try:
-        # Recebe os dados do formulário
         cartao_id_texto = request.form.get("cartao_id", "")
         categoria_id_texto = request.form.get("categoria_id", "")
         descricao = request.form.get("descricao", "").strip()
@@ -3472,11 +2989,9 @@ def registrar_compra_cartao():
         parcelas_texto = request.form.get("numero_parcelas", "")
         observacoes = request.form.get("observacoes", "").strip()
 
-        # Valida a descrição
         if not descricao:
             raise ValueError("Informe a descrição da compra.")
 
-        # Converte os identificadores e o número de parcelas
         try:
             cartao_id = int(cartao_id_texto)
             categoria_id = int(categoria_id_texto)
@@ -3486,63 +3001,56 @@ def registrar_compra_cartao():
                 "Selecione o cartão, a categoria e o número de parcelas."
             )
 
-        # Valida a quantidade de parcelas
         if not 1 <= numero_parcelas <= 48:
             raise ValueError("A compra deve ter entre 1 e 48 parcelas.")
 
-        # Converte e valida o valor total
         valor_total = converter_valor(valor_texto)
-
         if valor_total <= 0:
             raise ValueError("O valor da compra precisa ser maior que zero.")
 
-        # Garante que cada parcela tenha pelo menos um centavo
         if valor_total < Decimal("0.01") * numero_parcelas:
             raise ValueError(
                 "O valor total não permite dividir a compra "
                 "em parcelas de pelo menos R$ 0,01."
             )
 
-        # Converte a data da compra
         try:
             data_compra = date.fromisoformat(data_texto)
         except ValueError:
             raise ValueError("Informe uma data de compra válida.")
 
-        # Conecta ao MySQL
         conexao = conectar()
         cursor = conexao.cursor(dictionary=True)
 
-        # Verifica se o cartão existe e está ativo
+        # O cartão precisa pertencer ao usuário e estar ativo.
         cursor.execute("""
             SELECT dia_fechamento, dia_vencimento
             FROM cartoes
             WHERE id = %s
-            AND ativo = TRUE
-        """, (cartao_id,))
-
+              AND usuario_id = %s
+              AND ativo = TRUE
+        """, (cartao_id, usuario_id))
         cartao = cursor.fetchone()
 
         if cartao is None:
             raise ValueError("Selecione um cartão ativo válido.")
 
-        # Verifica se a categoria existe e está ativa
+        # Categorias são um catálogo compartilhado.
         cursor.execute("""
             SELECT id
             FROM categorias
             WHERE id = %s
-            AND ativa = TRUE
-            AND tipo IN ('ESSENCIAL', 'NAO_ESSENCIAL')
+              AND ativa = TRUE
+              AND tipo IN ('ESSENCIAL', 'NAO_ESSENCIAL')
         """, (categoria_id,))
-
         categoria = cursor.fetchone()
 
         if categoria is None:
             raise ValueError("Selecione uma categoria válida.")
 
-        # Registra a compra
         cursor.execute("""
             INSERT INTO compras_cartao (
+                usuario_id,
                 cartao_id,
                 categoria_id,
                 descricao,
@@ -3551,8 +3059,9 @@ def registrar_compra_cartao():
                 numero_parcelas,
                 observacoes
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
         """, (
+            usuario_id,
             cartao_id,
             categoria_id,
             descricao,
@@ -3561,20 +3070,13 @@ def registrar_compra_cartao():
             numero_parcelas,
             observacoes or None
         ))
-
         compra_id = cursor.lastrowid
 
-        # Calcula o valor das parcelas
         valor_parcela = (
             valor_total / Decimal(numero_parcelas)
-        ).quantize(
-            Decimal("0.01"),
-            rounding=ROUND_HALF_UP
-        )
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
-        # Cria e distribui as parcelas nas faturas
         for numero in range(1, numero_parcelas + 1):
-
             data_fechamento, data_vencimento, mes_referencia = (
                 calcular_datas_fatura(
                     data_compra,
@@ -3584,93 +3086,78 @@ def registrar_compra_cartao():
                 )
             )
 
-            # Procura uma fatura existente para aquele cartão e mês
+            # Só reutiliza uma fatura do mesmo usuário e do mesmo cartão.
             cursor.execute("""
                 SELECT id
                 FROM faturas
                 WHERE cartao_id = %s
-                AND mes_referencia = %s
+                  AND mes_referencia = %s
+                  AND usuario_id = %s
                 LIMIT 1
-            """, (cartao_id, mes_referencia))
-
+            """, (cartao_id, mes_referencia, usuario_id))
             fatura = cursor.fetchone()
 
-            # Cria a fatura caso ainda não exista
             if fatura is None:
-
                 cursor.execute("""
                     INSERT INTO faturas (
+                        usuario_id,
                         cartao_id,
                         mes_referencia,
                         data_fechamento,
                         data_vencimento
                     )
-                    VALUES (%s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s)
                 """, (
+                    usuario_id,
                     cartao_id,
                     mes_referencia,
                     data_fechamento,
                     data_vencimento
                 ))
-
                 fatura_id = cursor.lastrowid
-
             else:
                 fatura_id = fatura["id"]
 
-            # Ajusta a última parcela para fechar o valor total
             if numero == numero_parcelas:
-
                 valor_atual = (
-                    valor_total
-                    - valor_parcela * (numero_parcelas - 1)
+                    valor_total - valor_parcela * (numero_parcelas - 1)
                 )
-
             else:
                 valor_atual = valor_parcela
 
-            # Registra a parcela na fatura
             cursor.execute("""
                 INSERT INTO parcelas_cartao (
+                    usuario_id,
                     compra_id,
                     fatura_id,
                     numero_parcela,
                     valor
                 )
-                VALUES (%s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s)
             """, (
+                usuario_id,
                 compra_id,
                 fatura_id,
                 numero,
                 valor_atual
             ))
 
-        # Confirma todas as gravações
         conexao.commit()
-
         return redirect(
             url_for("gerenciar_cartoes", compra_salva="1")
         )
 
     except (InvalidOperation, ValueError) as erro_validacao:
-
         if conexao is not None and conexao.is_connected():
             conexao.rollback()
-
         return redirect(
-            url_for(
-                "gerenciar_cartoes",
-                erro_compra=str(erro_validacao)
-            )
+            url_for("gerenciar_cartoes", erro_compra=str(erro_validacao))
         )
 
     except Error as erro_banco:
-
         print("Erro ao registrar compra no cartão:", erro_banco)
-
         if conexao is not None and conexao.is_connected():
             conexao.rollback()
-
         return redirect(
             url_for(
                 "gerenciar_cartoes",
@@ -3679,10 +3166,8 @@ def registrar_compra_cartao():
         )
 
     finally:
-
         if cursor is not None:
             cursor.close()
-
         if conexao is not None and conexao.is_connected():
             conexao.close()
 
@@ -3693,103 +3178,100 @@ def registrar_compra_cartao():
 
 @app.route("/pagamentos-fatura", methods=["POST"])
 def registrar_pagamento_fatura():
-
+    usuario_id = session.get("usuario_id")
     conexao = None
     cursor = None
 
     try:
-        # Recebe os dados do formulário
         fatura_id_texto = request.form.get("fatura_id", "")
         valor_texto = request.form.get("valor", "")
         data_texto = request.form.get("data_pagamento", "")
         forma_pagamento = request.form.get("forma_pagamento", "")
         observacoes = request.form.get("observacoes", "").strip()
 
-        # Valida o identificador da fatura
         try:
             fatura_id = int(fatura_id_texto)
         except ValueError:
             raise ValueError("Selecione uma fatura válida.")
 
-        # Converte e valida o valor
         valor = converter_valor(valor_texto)
-
         if valor <= 0:
             raise ValueError("O pagamento precisa ser maior que zero.")
 
-        # Valida a data do pagamento
         try:
             data_pagamento = date.fromisoformat(data_texto)
         except ValueError:
             raise ValueError("Informe uma data de pagamento válida.")
 
-        # Valida a forma de pagamento
         formas_validas = [
-            "PIX",
-            "DEBITO",
-            "DINHEIRO",
-            "TRANSFERENCIA",
-            "BOLETO",
-            "OUTRO"
+            "PIX", "DEBITO", "DINHEIRO",
+            "TRANSFERENCIA", "BOLETO", "OUTRO"
         ]
-
         if forma_pagamento not in formas_validas:
             raise ValueError("Selecione uma forma de pagamento válida.")
 
-        # Conecta ao MySQL
         conexao = conectar()
         cursor = conexao.cursor(dictionary=True)
 
-        # Consulta o total da fatura e o total já pago
+        # Só calcula saldo de fatura e de registros pertencentes ao usuário.
         cursor.execute("""
             SELECT
                 COALESCE((
                     SELECT SUM(pc.valor)
                     FROM parcelas_cartao pc
                     WHERE pc.fatura_id = f.id
+                      AND pc.usuario_id = %s
                 ), 0) AS total_fatura,
-
                 COALESCE((
                     SELECT SUM(pf.valor)
                     FROM pagamentos_fatura pf
                     WHERE pf.fatura_id = f.id
+                      AND pf.usuario_id = %s
                 ), 0) AS total_pago
-
             FROM faturas f
+            INNER JOIN cartoes c
+                ON c.id = f.cartao_id
+               AND c.usuario_id = %s
             WHERE f.id = %s
-        """, (fatura_id,))
-
+              AND f.usuario_id = %s
+            FOR UPDATE
+        """, (
+            usuario_id,
+            usuario_id,
+            usuario_id,
+            fatura_id,
+            usuario_id
+        ))
         fatura = cursor.fetchone()
 
         if fatura is None:
             raise ValueError("A fatura selecionada não foi encontrada.")
 
-        total_fatura = fatura["total_fatura"]
-        total_pago = fatura["total_pago"]
-
+        total_fatura = fatura["total_fatura"] or Decimal("0.00")
+        total_pago = fatura["total_pago"] or Decimal("0.00")
         saldo_restante = total_fatura - total_pago
 
         if saldo_restante <= 0:
             raise ValueError("Esta fatura já está totalmente quitada.")
 
-        # Impede pagamentos acima do saldo
         if valor > saldo_restante:
             raise ValueError(
                 "O pagamento ultrapassa o saldo restante de "
                 + formatar_moeda(saldo_restante)
             )
 
-        # Registra o pagamento no banco
         cursor.execute("""
             INSERT INTO pagamentos_fatura (
+                usuario_id,
                 fatura_id,
                 valor,
                 data_pagamento,
                 forma_pagamento,
                 observacoes
             )
-            VALUES (%s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s)
         """, (
+            usuario_id,
             fatura_id,
             valor,
             data_pagamento,
@@ -3797,32 +3279,22 @@ def registrar_pagamento_fatura():
             observacoes or None
         ))
 
-        # Confirma a gravação
         conexao.commit()
-
         return redirect(
             url_for("gerenciar_cartoes", pagamento_salvo="1")
         )
 
     except (InvalidOperation, ValueError) as erro_validacao:
-
         if conexao is not None and conexao.is_connected():
             conexao.rollback()
-
         return redirect(
-            url_for(
-                "gerenciar_cartoes",
-                erro_pagamento=str(erro_validacao)
-            )
+            url_for("gerenciar_cartoes", erro_pagamento=str(erro_validacao))
         )
 
     except Error as erro_banco:
-
         print("Erro ao registrar pagamento:", erro_banco)
-
         if conexao is not None and conexao.is_connected():
             conexao.rollback()
-
         return redirect(
             url_for(
                 "gerenciar_cartoes",
@@ -3831,21 +3303,19 @@ def registrar_pagamento_fatura():
         )
 
     finally:
-
         if cursor is not None:
             cursor.close()
-
         if conexao is not None and conexao.is_connected():
             conexao.close()
-            
-            
+
+
 # =====================================
 # EDIÇÃO DE COMPRAS NO CARTÃO
 # =====================================
 
 @app.route("/compras-cartao/<int:compra_id>/editar", methods=["GET", "POST"])
 def editar_compra_cartao(compra_id):
-
+    usuario_id = session.get("usuario_id")
     conexao = None
     cursor = None
     compra = None
@@ -3857,57 +3327,43 @@ def editar_compra_cartao(compra_id):
         conexao = conectar()
         cursor = conexao.cursor(dictionary=True)
 
-        # Busca a compra selecionada
+        # A compra só pode ser carregada pelo seu proprietário.
         cursor.execute("""
             SELECT
-                id,
-                cartao_id,
-                categoria_id,
-                descricao,
-                valor_total,
-                data_compra,
-                numero_parcelas,
-                observacoes
+                id, cartao_id, categoria_id, descricao,
+                valor_total, data_compra, numero_parcelas, observacoes
             FROM compras_cartao
             WHERE id = %s
+              AND usuario_id = %s
             FOR UPDATE
-        """, (compra_id,))
-
+        """, (compra_id, usuario_id))
         compra = cursor.fetchone()
 
         if compra is None:
             raise ValueError("A compra não foi encontrada.")
 
-        # Busca cartões ativos e mantém disponível o cartão atual, se inativo
+        # Lista apenas os cartões do usuário conectado.
         cursor.execute("""
             SELECT
-                id,
-                nome,
-                bandeira,
-                ultimos_quatro,
-                ativo,
-                dia_fechamento,
-                dia_vencimento
+                id, nome, bandeira, ultimos_quatro,
+                ativo, dia_fechamento, dia_vencimento
             FROM cartoes
-            WHERE ativo = TRUE OR id = %s
+            WHERE usuario_id = %s
+              AND (ativo = TRUE OR id = %s)
             ORDER BY ativo DESC, nome
-        """, (compra["cartao_id"],))
-
+        """, (usuario_id, compra["cartao_id"]))
         cartoes = cursor.fetchall()
 
-        # Busca categorias ativas e mantém disponível a categoria atual, se inativa
+        # As categorias pertencem ao catálogo compartilhado.
         cursor.execute("""
             SELECT id, nome, tipo, ativa
             FROM categorias
             WHERE ativa = TRUE OR id = %s
             ORDER BY tipo, nome
         """, (compra["categoria_id"],))
-
         categorias = cursor.fetchall()
 
-        # Processa o formulário enviado
         if request.method == "POST":
-
             cartao_id_texto = request.form.get("cartao_id", "")
             categoria_id_texto = request.form.get("categoria_id", "")
             descricao = request.form.get("descricao", "").strip()
@@ -3916,7 +3372,6 @@ def editar_compra_cartao(compra_id):
             parcelas_texto = request.form.get("numero_parcelas", "")
             observacoes = request.form.get("observacoes", "").strip()
 
-            # Converte os identificadores e o número de parcelas
             try:
                 cartao_id = int(cartao_id_texto)
                 categoria_id = int(categoria_id_texto)
@@ -3928,92 +3383,75 @@ def editar_compra_cartao(compra_id):
 
             if not descricao:
                 raise ValueError("Informe a descrição da compra.")
-
             if not 1 <= numero_parcelas <= 48:
                 raise ValueError("A compra deve ter entre 1 e 48 parcelas.")
 
-            # Converte e valida o valor total
             valor_total = converter_valor(valor_texto)
-
             if valor_total <= 0:
                 raise ValueError("O valor da compra precisa ser maior que zero.")
-
             if valor_total < Decimal("0.01") * numero_parcelas:
                 raise ValueError(
                     "O valor total não permite dividir a compra "
                     "em parcelas de pelo menos R$ 0,01."
                 )
 
-            # Converte a data da compra
             try:
                 data_compra = date.fromisoformat(data_texto)
             except ValueError:
                 raise ValueError("Informe uma data de compra válida.")
 
-            # Verifica o cartão selecionado
+            # O novo cartão precisa pertencer ao usuário conectado.
             cursor.execute("""
                 SELECT dia_fechamento, dia_vencimento
                 FROM cartoes
                 WHERE id = %s
-                AND (ativo = TRUE OR id = %s)
-            """, (cartao_id, compra["cartao_id"]))
-
+                  AND usuario_id = %s
+                  AND (ativo = TRUE OR id = %s)
+            """, (cartao_id, usuario_id, compra["cartao_id"]))
             cartao = cursor.fetchone()
-
             if cartao is None:
                 raise ValueError("Selecione um cartão ativo válido.")
 
-            # Verifica a categoria selecionada
             cursor.execute("""
                 SELECT id
                 FROM categorias
                 WHERE id = %s
-                AND (ativa = TRUE OR id = %s)
-                AND tipo IN ('ESSENCIAL', 'NAO_ESSENCIAL')
+                  AND (ativa = TRUE OR id = %s)
+                  AND tipo IN ('ESSENCIAL', 'NAO_ESSENCIAL')
             """, (categoria_id, compra["categoria_id"]))
-
             categoria = cursor.fetchone()
-
             if categoria is None:
                 raise ValueError("Selecione uma categoria válida.")
 
-            # Identifica as faturas atualmente relacionadas à compra
+            # Recupera somente parcelas que pertencem à compra e ao usuário.
             cursor.execute("""
                 SELECT DISTINCT fatura_id
                 FROM parcelas_cartao
                 WHERE compra_id = %s
-            """, (compra_id,))
-
+                  AND usuario_id = %s
+            """, (compra_id, usuario_id))
             faturas_relacionadas = cursor.fetchall()
+            fatura_ids = [item["fatura_id"] for item in faturas_relacionadas]
 
-            fatura_ids = [
-                item["fatura_id"]
-                for item in faturas_relacionadas
-            ]
-
-            # Verifica se as faturas antigas já receberam pagamentos
+            # Verifica pagamentos das faturas antigas do próprio usuário.
             if fatura_ids:
-
-                marcadores = ", ".join(
-                    ["%s"] * len(fatura_ids)
-                )
-
+                marcadores = ", ".join(["%s"] * len(fatura_ids))
                 cursor.execute(f"""
                     SELECT id
                     FROM faturas
                     WHERE id IN ({marcadores})
+                      AND usuario_id = %s
                     FOR UPDATE
-                """, tuple(fatura_ids))
-
+                """, tuple(fatura_ids) + (usuario_id,))
                 cursor.fetchall()
 
                 cursor.execute(f"""
                     SELECT id
                     FROM pagamentos_fatura
                     WHERE fatura_id IN ({marcadores})
+                      AND usuario_id = %s
                     LIMIT 1
-                """, tuple(fatura_ids))
-
+                """, tuple(fatura_ids) + (usuario_id,))
                 pagamento = cursor.fetchone()
 
                 if pagamento is not None:
@@ -4023,11 +3461,9 @@ def editar_compra_cartao(compra_id):
                         "Isso preserva o histórico financeiro."
                     )
 
-            # Calcula as novas datas das parcelas
+            # Calcula as novas datas e impede usar faturas já pagas.
             distribuicao = []
-
             for numero in range(1, numero_parcelas + 1):
-
                 data_fechamento, data_vencimento, mes_referencia = (
                     calcular_datas_fatura(
                         data_compra,
@@ -4037,17 +3473,17 @@ def editar_compra_cartao(compra_id):
                     )
                 )
 
-                # Impede inserir a compra em uma fatura que já recebeu pagamento
                 cursor.execute("""
                     SELECT pf.id
                     FROM faturas f
                     INNER JOIN pagamentos_fatura pf
                         ON pf.fatura_id = f.id
                     WHERE f.cartao_id = %s
-                    AND f.mes_referencia = %s
+                      AND f.mes_referencia = %s
+                      AND f.usuario_id = %s
+                      AND pf.usuario_id = %s
                     LIMIT 1
-                """, (cartao_id, mes_referencia))
-
+                """, (cartao_id, mes_referencia, usuario_id, usuario_id))
                 pagamento_destino = cursor.fetchone()
 
                 if pagamento_destino is not None:
@@ -4063,30 +3499,30 @@ def editar_compra_cartao(compra_id):
                     "mes_referencia": mes_referencia
                 })
 
-            # Remove as parcelas antigas da compra
+            # Remove parcelas antigas da compra, sempre com filtro de usuário.
             cursor.execute("""
                 DELETE FROM parcelas_cartao
                 WHERE compra_id = %s
-            """, (compra_id,))
+                  AND usuario_id = %s
+            """, (compra_id, usuario_id))
 
-            # Exclui somente as faturas antigas que ficaram vazias
+            # Remove apenas faturas do usuário que ficaram sem parcelas.
             for fatura_id in fatura_ids:
-
                 cursor.execute("""
                     SELECT COUNT(*) AS quantidade
                     FROM parcelas_cartao
                     WHERE fatura_id = %s
-                """, (fatura_id,))
-
+                      AND usuario_id = %s
+                """, (fatura_id, usuario_id))
                 resultado = cursor.fetchone()
 
                 if resultado["quantidade"] == 0:
                     cursor.execute("""
                         DELETE FROM faturas
                         WHERE id = %s
-                    """, (fatura_id,))
+                          AND usuario_id = %s
+                    """, (fatura_id, usuario_id))
 
-            # Atualiza os dados principais da compra
             cursor.execute("""
                 UPDATE compras_cartao
                 SET
@@ -4098,6 +3534,7 @@ def editar_compra_cartao(compra_id):
                     numero_parcelas = %s,
                     observacoes = %s
                 WHERE id = %s
+                  AND usuario_id = %s
             """, (
                 cartao_id,
                 categoria_id,
@@ -4106,108 +3543,92 @@ def editar_compra_cartao(compra_id):
                 data_compra,
                 numero_parcelas,
                 observacoes or None,
-                compra_id
+                compra_id,
+                usuario_id
             ))
 
-            # Calcula o valor de cada parcela
             valor_parcela = (
                 valor_total / Decimal(numero_parcelas)
-            ).quantize(
-                Decimal("0.01"),
-                rounding=ROUND_HALF_UP
-            )
+            ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
-            # Cria novamente as parcelas nas faturas corretas
             for item in distribuicao:
-
                 cursor.execute("""
                     SELECT id
                     FROM faturas
                     WHERE cartao_id = %s
-                    AND mes_referencia = %s
+                      AND mes_referencia = %s
+                      AND usuario_id = %s
                     LIMIT 1
-                """, (cartao_id, item["mes_referencia"]))
-
+                """, (cartao_id, item["mes_referencia"], usuario_id))
                 fatura = cursor.fetchone()
 
                 if fatura is None:
-
                     cursor.execute("""
                         INSERT INTO faturas (
+                            usuario_id,
                             cartao_id,
                             mes_referencia,
                             data_fechamento,
                             data_vencimento
                         )
-                        VALUES (%s, %s, %s, %s)
+                        VALUES (%s, %s, %s, %s, %s)
                     """, (
+                        usuario_id,
                         cartao_id,
                         item["mes_referencia"],
                         item["data_fechamento"],
                         item["data_vencimento"]
                     ))
-
                     fatura_id = cursor.lastrowid
-
                 else:
                     fatura_id = fatura["id"]
 
-                # Ajusta a última parcela para fechar o valor total
                 if item["numero"] == numero_parcelas:
                     valor_atual = (
-                        valor_total
-                        - valor_parcela * (numero_parcelas - 1)
+                        valor_total - valor_parcela * (numero_parcelas - 1)
                     )
                 else:
                     valor_atual = valor_parcela
 
                 cursor.execute("""
                     INSERT INTO parcelas_cartao (
+                        usuario_id,
                         compra_id,
                         fatura_id,
                         numero_parcela,
                         valor
                     )
-                    VALUES (%s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s)
                 """, (
+                    usuario_id,
                     compra_id,
                     fatura_id,
                     item["numero"],
                     valor_atual
                 ))
 
-            # Confirma todas as alterações
             conexao.commit()
-
             return redirect(
                 url_for("gerenciar_cartoes", compra_atualizada="1")
             )
 
     except (InvalidOperation, ValueError) as erro_validacao:
-
         if conexao is not None and conexao.is_connected():
             conexao.rollback()
-
         erro = str(erro_validacao)
 
     except Error as erro_banco:
-
         print("Erro ao editar compra do cartão:", erro_banco)
-
         if conexao is not None and conexao.is_connected():
             conexao.rollback()
-
         erro = "Não foi possível atualizar a compra."
 
     finally:
-
         if cursor is not None:
             cursor.close()
-
         if conexao is not None and conexao.is_connected():
             conexao.close()
 
-    # Se a compra não existir ou não puder ser carregada
     if compra is None:
         return redirect(
             url_for(
@@ -4216,35 +3637,26 @@ def editar_compra_cartao(compra_id):
             )
         )
 
-    # Preserva os dados digitados caso ocorra algum erro
     if request.method == "POST":
-
         compra["cartao_id_input"] = request.form.get(
             "cartao_id", str(compra["cartao_id"])
         )
-
         compra["categoria_id_input"] = request.form.get(
             "categoria_id", str(compra["categoria_id"])
         )
-
         compra["valor_input"] = request.form.get(
             "valor_total", str(compra["valor_total"])
         )
-
         compra["data_input"] = request.form.get(
             "data_compra", compra["data_compra"].isoformat()
         )
-
         compra["numero_parcelas_input"] = request.form.get(
             "numero_parcelas", str(compra["numero_parcelas"])
         )
-
         compra["observacoes_input"] = request.form.get(
             "observacoes", compra["observacoes"] or ""
         )
-
     else:
-
         compra["cartao_id_input"] = str(compra["cartao_id"])
         compra["categoria_id_input"] = str(compra["categoria_id"])
         compra["valor_input"] = str(compra["valor_total"])
@@ -4267,68 +3679,54 @@ def editar_compra_cartao(compra_id):
 
 @app.route("/compras-cartao/<int:compra_id>/excluir", methods=["POST"])
 def excluir_compra_cartao(compra_id):
-
+    usuario_id = session.get("usuario_id")
     conexao = None
     cursor = None
 
     try:
-
-        # Conecta ao MySQL
         conexao = conectar()
         cursor = conexao.cursor(dictionary=True)
 
-        # Verifica se a compra existe e bloqueia sua alteração durante a operação
         cursor.execute("""
             SELECT id, descricao
             FROM compras_cartao
             WHERE id = %s
+              AND usuario_id = %s
             FOR UPDATE
-        """, (compra_id,))
-
+        """, (compra_id, usuario_id))
         compra = cursor.fetchone()
 
         if compra is None:
             raise ValueError("A compra não foi encontrada.")
 
-        # Busca as faturas que possuem parcelas dessa compra
         cursor.execute("""
             SELECT DISTINCT fatura_id
             FROM parcelas_cartao
             WHERE compra_id = %s
-        """, (compra_id,))
-
+              AND usuario_id = %s
+        """, (compra_id, usuario_id))
         faturas_relacionadas = cursor.fetchall()
+        fatura_ids = [item["fatura_id"] for item in faturas_relacionadas]
 
-        fatura_ids = [
-            item["fatura_id"]
-            for item in faturas_relacionadas
-        ]
-
-        # Verifica se alguma fatura relacionada já recebeu pagamentos
         if fatura_ids:
+            marcadores = ", ".join(["%s"] * len(fatura_ids))
 
-            marcadores = ", ".join(
-                ["%s"] * len(fatura_ids)
-            )
-
-            # Bloqueia as faturas durante a operação
             cursor.execute(f"""
                 SELECT id
                 FROM faturas
                 WHERE id IN ({marcadores})
+                  AND usuario_id = %s
                 FOR UPDATE
-            """, tuple(fatura_ids))
-
+            """, tuple(fatura_ids) + (usuario_id,))
             cursor.fetchall()
 
-            # Procura pagamentos nas faturas relacionadas
             cursor.execute(f"""
                 SELECT id
                 FROM pagamentos_fatura
                 WHERE fatura_id IN ({marcadores})
+                  AND usuario_id = %s
                 LIMIT 1
-            """, tuple(fatura_ids))
-
+            """, tuple(fatura_ids) + (usuario_id,))
             pagamento = cursor.fetchone()
 
             if pagamento is not None:
@@ -4338,66 +3736,50 @@ def excluir_compra_cartao(compra_id):
                     "Isso preserva a integridade do histórico financeiro."
                 )
 
-        # Exclui todas as parcelas da compra
         cursor.execute("""
             DELETE FROM parcelas_cartao
             WHERE compra_id = %s
-        """, (compra_id,))
+              AND usuario_id = %s
+        """, (compra_id, usuario_id))
 
-        # Exclui o cadastro original da compra
         cursor.execute("""
             DELETE FROM compras_cartao
             WHERE id = %s
-        """, (compra_id,))
+              AND usuario_id = %s
+        """, (compra_id, usuario_id))
 
-        # Verifica quais faturas ficaram vazias
         for fatura_id in fatura_ids:
-
             cursor.execute("""
                 SELECT COUNT(*) AS quantidade
                 FROM parcelas_cartao
                 WHERE fatura_id = %s
-            """, (fatura_id,))
-
+                  AND usuario_id = %s
+            """, (fatura_id, usuario_id))
             resultado = cursor.fetchone()
 
-            # Exclui somente faturas sem nenhuma parcela restante
             if resultado["quantidade"] == 0:
-
                 cursor.execute("""
                     DELETE FROM faturas
                     WHERE id = %s
-                """, (fatura_id,))
+                      AND usuario_id = %s
+                """, (fatura_id, usuario_id))
 
-        # Confirma a operação no MySQL
         conexao.commit()
-
         return redirect(
-            url_for(
-                "gerenciar_cartoes",
-                compra_excluida="1"
-            )
+            url_for("gerenciar_cartoes", compra_excluida="1")
         )
 
     except ValueError as erro_validacao:
-
         if conexao is not None and conexao.is_connected():
             conexao.rollback()
-
         return redirect(
-            url_for(
-                "gerenciar_cartoes",
-                erro_exclusao=str(erro_validacao)
-            )
+            url_for("gerenciar_cartoes", erro_exclusao=str(erro_validacao))
         )
 
     except Error as erro_banco:
-
         print("Erro ao excluir compra:", erro_banco)
-
         if conexao is not None and conexao.is_connected():
             conexao.rollback()
-
         return redirect(
             url_for(
                 "gerenciar_cartoes",
@@ -4406,10 +3788,8 @@ def excluir_compra_cartao(compra_id):
         )
 
     finally:
-
         if cursor is not None:
             cursor.close()
-
         if conexao is not None and conexao.is_connected():
             conexao.close()
 
@@ -4420,219 +3800,132 @@ def excluir_compra_cartao(compra_id):
 
 @app.route("/orcamentos", methods=["GET", "POST"])
 def gerenciar_orcamentos():
-
+    usuario_id = session.get("usuario_id")
     hoje = date.today()
 
-    # Identifica o mês e o ano selecionados
-    mes_selecionado = request.values.get(
-        "mes",
-        default=hoje.month,
-        type=int
-    )
+    mes_selecionado = request.values.get("mes", default=hoje.month, type=int)
+    ano_selecionado = request.values.get("ano", default=hoje.year, type=int)
 
-    ano_selecionado = request.values.get(
-        "ano",
-        default=hoje.year,
-        type=int
-    )
-
-    # Valida os filtros
     if mes_selecionado < 1 or mes_selecionado > 12:
         mes_selecionado = hoje.month
-
     if ano_selecionado < 2000 or ano_selecionado > 2100:
         ano_selecionado = hoje.year
 
-    # Define o período do orçamento
-    inicio_mes = date(
-        ano_selecionado,
-        mes_selecionado,
-        1
-    )
-
+    inicio_mes = date(ano_selecionado, mes_selecionado, 1)
     if mes_selecionado == 12:
         proximo_mes = date(ano_selecionado + 1, 1, 1)
     else:
-        proximo_mes = date(
-            ano_selecionado,
-            mes_selecionado + 1,
-            1
-        )
+        proximo_mes = date(ano_selecionado, mes_selecionado + 1, 1)
 
-    # Lista de meses
     meses = [
-        (1, "Janeiro"),
-        (2, "Fevereiro"),
-        (3, "Março"),
-        (4, "Abril"),
-        (5, "Maio"),
-        (6, "Junho"),
-        (7, "Julho"),
-        (8, "Agosto"),
-        (9, "Setembro"),
-        (10, "Outubro"),
-        (11, "Novembro"),
-        (12, "Dezembro")
+        (1, "Janeiro"), (2, "Fevereiro"), (3, "Março"),
+        (4, "Abril"), (5, "Maio"), (6, "Junho"),
+        (7, "Julho"), (8, "Agosto"), (9, "Setembro"),
+        (10, "Outubro"), (11, "Novembro"), (12, "Dezembro")
     ]
-
-    # Lista de anos disponíveis
     anos = list(range(hoje.year - 5, hoje.year + 2))
-
     if ano_selecionado not in anos:
         anos.append(ano_selecionado)
         anos.sort()
 
     mensagem = None
     erro = None
-
     if request.args.get("salvo") == "1":
         mensagem = "Orçamento salvo com sucesso!"
 
-    # =====================================
-    # SALVAR OU ATUALIZAR ORÇAMENTO
-    # =====================================
-
+    # Grava orçamento sempre associado à conta autenticada.
     if request.method == "POST":
-
         conexao = None
         cursor = None
-
         try:
-
-            categoria_id = request.form.get(
-                "categoria_id",
-                type=int
-            )
-
-            valor_texto = request.form.get(
-                "valor_orcado",
-                ""
-            ).strip()
-
+            categoria_id = request.form.get("categoria_id", type=int)
+            valor_texto = request.form.get("valor_orcado", "").strip()
             if not categoria_id:
                 raise ValueError("Selecione uma categoria.")
-
             if not valor_texto:
                 raise ValueError("Informe o valor do orçamento.")
 
             valor = converter_valor(valor_texto)
-
             if valor <= Decimal("0.00"):
-                raise ValueError(
-                    "O orçamento precisa ser maior que zero."
-                )
+                raise ValueError("O orçamento precisa ser maior que zero.")
 
             conexao = conectar()
             cursor = conexao.cursor(dictionary=True)
-
-            # Verifica se a categoria existe e está ativa
             cursor.execute("""
                 SELECT id
                 FROM categorias
                 WHERE id = %s
-                AND ativa = TRUE
-                AND tipo IN (
-                    'ESSENCIAL',
-                    'NAO_ESSENCIAL'
-                )
+                  AND ativa = TRUE
+                  AND tipo IN ('ESSENCIAL', 'NAO_ESSENCIAL')
             """, (categoria_id,))
+            if cursor.fetchone() is None:
+                raise ValueError("A categoria selecionada não está disponível.")
 
-            categoria = cursor.fetchone()
-
-            if categoria is None:
-                raise ValueError(
-                    "A categoria selecionada não está disponível."
-                )
-
-            # Insere o orçamento ou atualiza o valor existente
+            # O índice único inclui usuário, categoria e mês.
             cursor.execute("""
                 INSERT INTO orcamentos_categoria (
+                    usuario_id,
                     categoria_id,
                     mes_referencia,
                     valor_orcado
                 )
-                VALUES (%s, %s, %s)
-
+                VALUES (%s, %s, %s, %s)
                 ON DUPLICATE KEY UPDATE
                     valor_orcado = %s
-
             """, (
+                usuario_id,
                 categoria_id,
                 inicio_mes,
                 valor,
                 valor
             ))
-
             conexao.commit()
-
-            return redirect(
-                url_for(
-                    "gerenciar_orcamentos",
-                    mes=mes_selecionado,
-                    ano=ano_selecionado,
-                    salvo="1"
-                )
-            )
+            return redirect(url_for(
+                "gerenciar_orcamentos",
+                mes=mes_selecionado,
+                ano=ano_selecionado,
+                salvo="1"
+            ))
 
         except (InvalidOperation, ValueError) as erro_validacao:
-
             erro = str(erro_validacao)
-
+            if conexao is not None and conexao.is_connected():
+                conexao.rollback()
         except Error as erro_banco:
-
             print("Erro ao salvar orçamento:", erro_banco)
-
-            erro = (
-                "Não foi possível salvar o orçamento. "
-                "Verifique o banco de dados."
-            )
-
+            erro = "Não foi possível salvar o orçamento. Verifique o banco de dados."
+            if conexao is not None and conexao.is_connected():
+                conexao.rollback()
         finally:
-
             if cursor is not None:
                 cursor.close()
-
             if conexao is not None and conexao.is_connected():
                 conexao.close()
 
-    # =====================================
-    # CONSULTAR CATEGORIAS E ORÇAMENTOS
-    # =====================================
-
-    conexao = None
-    cursor = None
-
     categorias = []
     orcamentos = []
-
-    gastos_por_categoria = {}
-    
-    # Lista de alertas dos orçamentos
     alertas_orcamento = []
-
+    gastos_por_categoria = {}
     total_orcado = Decimal("0.00")
     total_gasto = Decimal("0.00")
     total_disponivel = Decimal("0.00")
 
+    conexao = None
+    cursor = None
     try:
-
         conexao = conectar()
         cursor = conexao.cursor(dictionary=True)
 
-        # Busca as categorias disponíveis
+        # Catálogo de categorias compartilhado.
         cursor.execute("""
-            SELECT
-                id,
-                nome,
-                tipo
+            SELECT id, nome, tipo
             FROM categorias
             WHERE ativa = TRUE
             ORDER BY tipo, nome
         """)
-
         categorias = cursor.fetchall()
 
-        # Busca os orçamentos do mês selecionado
+        # Orçamentos visíveis apenas para o usuário conectado.
         cursor.execute("""
             SELECT
                 oc.id,
@@ -4640,246 +3933,147 @@ def gerenciar_orcamentos():
                 c.nome AS categoria,
                 c.tipo,
                 oc.valor_orcado
-
             FROM orcamentos_categoria oc
-
             INNER JOIN categorias c
                 ON c.id = oc.categoria_id
-
-            WHERE oc.mes_referencia = %s
-
+            WHERE oc.usuario_id = %s
+              AND oc.mes_referencia = %s
             ORDER BY c.tipo, c.nome
-
-        """, (inicio_mes,))
-
+        """, (usuario_id, inicio_mes))
         orcamentos = cursor.fetchall()
 
-        # =====================================
-        # CONSULTAR DESPESAS DO MÊS
-        # INCLUINDO PARCELAS DOS CARTÕES
-        # =====================================
-
+        # Gastos diretos e parcelas só da conta ativa.
         cursor.execute("""
             SELECT
                 movimentacoes.categoria_id,
                 SUM(movimentacoes.valor) AS total_gasto
-
             FROM (
-
-                SELECT
-                    d.categoria_id,
-                    d.valor
-
+                SELECT d.categoria_id, d.valor
                 FROM despesas d
-
                 WHERE d.data_despesa >= %s
-                AND d.data_despesa < %s
+                  AND d.data_despesa < %s
+                  AND d.usuario_id = %s
 
                 UNION ALL
 
-                SELECT
-                    cc.categoria_id,
-                    pc.valor
-
+                SELECT cc.categoria_id, pc.valor
                 FROM parcelas_cartao pc
-
                 INNER JOIN faturas f
                     ON f.id = pc.fatura_id
-
                 INNER JOIN compras_cartao cc
                     ON cc.id = pc.compra_id
-
                 WHERE f.mes_referencia >= %s
-                AND f.mes_referencia < %s
-
+                  AND f.mes_referencia < %s
+                  AND pc.usuario_id = %s
+                  AND f.usuario_id = %s
+                  AND cc.usuario_id = %s
             ) AS movimentacoes
-
             GROUP BY movimentacoes.categoria_id
-
         """, (
-            inicio_mes,
-            proximo_mes,
-            inicio_mes,
-            proximo_mes
+            inicio_mes, proximo_mes, usuario_id,
+            inicio_mes, proximo_mes, usuario_id, usuario_id, usuario_id
         ))
-
         resultado_gastos = cursor.fetchall()
-
-        # Organiza os gastos por categoria
         gastos_por_categoria = {
             item["categoria_id"]: item["total_gasto"]
             for item in resultado_gastos
         }
 
-        # =====================================
-        # CALCULAR OS RESULTADOS DOS ORÇAMENTOS
-        # =====================================
-
         for orcamento in orcamentos:
-
-            valor = Decimal(
-                str(orcamento["valor_orcado"] or 0)
-            )
-
-            gasto = Decimal(
-                str(
-                    gastos_por_categoria.get(
-                        orcamento["categoria_id"],
-                        0
-                    ) or 0
-                )
-            )
-
+            valor = Decimal(str(orcamento["valor_orcado"] or 0))
+            gasto = Decimal(str(
+                gastos_por_categoria.get(orcamento["categoria_id"], 0) or 0
+            ))
             restante = valor - gasto
-
-            if valor > 0:
-                percentual = (
-                    gasto / valor
-                ) * Decimal("100")
-            else:
-                percentual = Decimal("0.00")
-
-            orcamento["valor_orcado_formatado"] = (
-                formatar_moeda(valor)
+            percentual = (
+                (gasto / valor) * Decimal("100")
+                if valor > 0 else Decimal("0.00")
             )
 
-            orcamento["total_gasto_formatado"] = (
-                formatar_moeda(gasto)
-            )
-
-            orcamento["restante_formatado"] = (
-                formatar_moeda(restante)
-            )
-
-            orcamento["percentual_utilizado"] = float(
-                percentual
-            )
-
-            orcamento["percentual_formatado"] = (
-                f"{percentual:.1f}".replace(".", ",")
-            )
-
-            orcamento["largura_barra"] = min(
-                float(percentual),
-                100.0
-            )
+            orcamento["valor_orcado_formatado"] = formatar_moeda(valor)
+            orcamento["total_gasto_formatado"] = formatar_moeda(gasto)
+            orcamento["restante_formatado"] = formatar_moeda(restante)
+            orcamento["percentual_utilizado"] = float(percentual)
+            orcamento["percentual_formatado"] = f"{percentual:.1f}".replace(".", ",")
+            orcamento["largura_barra"] = min(float(percentual), 100.0)
 
             if percentual >= Decimal("100"):
                 orcamento["classe_progresso"] = "excedido"
-
             elif percentual >= Decimal("80"):
                 orcamento["classe_progresso"] = "atencao"
-
             else:
                 orcamento["classe_progresso"] = "normal"
 
-            # Gera alertas conforme o percentual utilizado
             if percentual >= Decimal("100"):
-
                 if gasto > valor:
                     titulo_alerta = "Orçamento ultrapassado"
-
                     mensagem_alerta = (
                         f"Você já gastou {formatar_moeda(gasto)} na categoria "
                         f"{orcamento['categoria']}, ultrapassando o limite de "
                         f"{formatar_moeda(valor)}."
                     )
-
                 else:
                     titulo_alerta = "Orçamento atingido"
-
                     mensagem_alerta = (
-                        f"Você atingiu 100% do orçamento de "
-                        f"{orcamento['categoria']}."
+                        f"Você atingiu 100% do orçamento de {orcamento['categoria']}."
                     )
-
                 alertas_orcamento.append({
                     "categoria": orcamento["categoria"],
                     "titulo": titulo_alerta,
                     "mensagem": mensagem_alerta,
                     "classe": "excedido"
                 })
-
             elif percentual >= Decimal("80"):
-
                 alertas_orcamento.append({
                     "categoria": orcamento["categoria"],
                     "titulo": "Atenção ao orçamento",
                     "mensagem": (
-                        f"Você já utilizou "
-                        f"{orcamento['percentual_formatado']}% "
+                        f"Você já utilizou {orcamento['percentual_formatado']}% "
                         f"do orçamento de {orcamento['categoria']}."
                     ),
                     "classe": "atencao"
                 })
-    
-            
 
             orcamento["tipo_label"] = (
-                "Essencial"
-                if orcamento["tipo"] == "ESSENCIAL"
+                "Essencial" if orcamento["tipo"] == "ESSENCIAL"
                 else "Não essencial"
             )
-
             total_orcado += valor
             total_gasto += gasto
 
         total_disponivel = total_orcado - total_gasto
 
     except Error as erro_banco:
-
         print("Erro ao consultar orçamentos:", erro_banco)
-
-        erro = erro or (
-            "Não foi possível carregar os orçamentos."
-        )
-
+        erro = erro or "Não foi possível carregar os orçamentos."
     finally:
-
         if cursor is not None:
             cursor.close()
-
         if conexao is not None and conexao.is_connected():
             conexao.close()
 
-    # Calcula o percentual geral
-    if total_orcado > 0:
-        percentual_total = float(
-            (total_gasto / total_orcado) * Decimal("100")
-        )
-    else:
-        percentual_total = 0.0
+    percentual_total = (
+        float((total_gasto / total_orcado) * Decimal("100"))
+        if total_orcado > 0 else 0.0
+    )
 
     return render_template(
         "orcamentos.html",
-
         categorias=categorias,
         orcamentos=orcamentos,
         alertas_orcamento=alertas_orcamento,
-
         meses=meses,
         anos=anos,
-
         mes_selecionado=mes_selecionado,
         ano_selecionado=ano_selecionado,
-
-        total_orcado_formatado=formatar_moeda(
-            total_orcado
-        ),
-
-        total_gasto_formatado=formatar_moeda(
-            total_gasto
-        ),
-
-        total_disponivel_formatado=formatar_moeda(
-            total_disponivel
-        ),
-
+        total_orcado_formatado=formatar_moeda(total_orcado),
+        total_gasto_formatado=formatar_moeda(total_gasto),
+        total_disponivel_formatado=formatar_moeda(total_disponivel),
         percentual_total=percentual_total,
-
         mensagem=mensagem,
         erro=erro
     )
+
 
 # =====================================
 # RELATÓRIOS FINANCEIROS
@@ -4887,273 +4081,175 @@ def gerenciar_orcamentos():
 
 @app.route("/relatorios")
 def relatorios():
-
-    # Identifica o mês e o ano selecionados
+    usuario_id = session.get("usuario_id")
     hoje = date.today()
+    mes_selecionado = request.args.get("mes", default=hoje.month, type=int)
+    ano_selecionado = request.args.get("ano", default=hoje.year, type=int)
 
-    mes_selecionado = request.args.get(
-        "mes",
-        default=hoje.month,
-        type=int
-    )
-
-    ano_selecionado = request.args.get(
-        "ano",
-        default=hoje.year,
-        type=int
-    )
-
-    # Valida os filtros recebidos
     if mes_selecionado < 1 or mes_selecionado > 12:
         mes_selecionado = hoje.month
-
     if ano_selecionado < 2000 or ano_selecionado > 2100:
         ano_selecionado = hoje.year
 
-    # Define o início e o fim do período
     inicio_mes = date(ano_selecionado, mes_selecionado, 1)
-
     if mes_selecionado == 12:
         proximo_mes = date(ano_selecionado + 1, 1, 1)
     else:
-        proximo_mes = date(
-            ano_selecionado,
-            mes_selecionado + 1,
-            1
-        )
+        proximo_mes = date(ano_selecionado, mes_selecionado + 1, 1)
 
-    # Lista de meses para o filtro
     meses = [
-        (1, "Janeiro"),
-        (2, "Fevereiro"),
-        (3, "Março"),
-        (4, "Abril"),
-        (5, "Maio"),
-        (6, "Junho"),
-        (7, "Julho"),
-        (8, "Agosto"),
-        (9, "Setembro"),
-        (10, "Outubro"),
-        (11, "Novembro"),
-        (12, "Dezembro")
+        (1, "Janeiro"), (2, "Fevereiro"), (3, "Março"),
+        (4, "Abril"), (5, "Maio"), (6, "Junho"),
+        (7, "Julho"), (8, "Agosto"), (9, "Setembro"),
+        (10, "Outubro"), (11, "Novembro"), (12, "Dezembro")
     ]
-
-    # Lista de anos disponíveis
     anos = list(range(hoje.year - 5, hoje.year + 2))
-
     if ano_selecionado not in anos:
         anos.append(ano_selecionado)
         anos.sort()
 
-    # Valores iniciais
     receitas_total = Decimal("0.00")
     essenciais = Decimal("0.00")
     nao_essenciais = Decimal("0.00")
     compras_cartao = Decimal("0.00")
-
     despesas_por_categoria = []
     movimentacoes = []
     evolucao_mensal = []
     erro = None
-
     conexao = None
     cursor = None
 
     try:
-
-        # Conecta ao banco de dados
         conexao = conectar()
         cursor = conexao.cursor(dictionary=True)
 
-        # =====================================
-        # CONSULTA AS RECEITAS
-        # =====================================
-
+        # Total de receitas somente da conta ativa.
         cursor.execute("""
             SELECT COALESCE(SUM(valor), 0) AS total
             FROM receitas
             WHERE data_recebimento >= %s
-            AND data_recebimento < %s
-        """, (inicio_mes, proximo_mes))
+              AND data_recebimento < %s
+              AND usuario_id = %s
+        """, (inicio_mes, proximo_mes, usuario_id))
+        receitas_total = cursor.fetchone()["total"] or Decimal("0.00")
 
-        receitas_total = (
-            cursor.fetchone()["total"] or Decimal("0.00")
-        )
-
-        # =====================================
-        # CONSULTA AS DESPESAS POR CATEGORIA
-        # =====================================
-
+        # Despesas por categoria, incluindo parcelas de cartão do usuário.
         cursor.execute("""
             SELECT
                 c.id AS categoria_id,
                 c.nome AS categoria,
                 c.tipo,
                 SUM(m.valor) AS total
-
             FROM (
-
-                SELECT
-                    d.categoria_id,
-                    d.valor
-
+                SELECT d.categoria_id, d.valor
                 FROM despesas d
-
                 WHERE d.data_despesa >= %s
-                AND d.data_despesa < %s
+                  AND d.data_despesa < %s
+                  AND d.usuario_id = %s
 
                 UNION ALL
 
-                SELECT
-                    cc.categoria_id,
-                    pc.valor
-
+                SELECT cc.categoria_id, pc.valor
                 FROM parcelas_cartao pc
-
                 INNER JOIN faturas f
                     ON f.id = pc.fatura_id
-
                 INNER JOIN compras_cartao cc
                     ON cc.id = pc.compra_id
-
                 WHERE f.mes_referencia >= %s
-                AND f.mes_referencia < %s
-
+                  AND f.mes_referencia < %s
+                  AND pc.usuario_id = %s
+                  AND f.usuario_id = %s
+                  AND cc.usuario_id = %s
             ) AS m
-
             INNER JOIN categorias c
                 ON c.id = m.categoria_id
-
             GROUP BY c.id, c.nome, c.tipo
-
             ORDER BY total DESC
-
         """, (
-            inicio_mes,
-            proximo_mes,
-            inicio_mes,
-            proximo_mes
+            inicio_mes, proximo_mes, usuario_id,
+            inicio_mes, proximo_mes, usuario_id, usuario_id, usuario_id
         ))
-
         despesas_por_categoria = cursor.fetchall()
 
-        # Calcula os totais de cada tipo de despesa
         for categoria in despesas_por_categoria:
-
             total = categoria["total"] or Decimal("0.00")
-
             categoria["tipo_label"] = (
-                "Essencial"
-                if categoria["tipo"] == "ESSENCIAL"
+                "Essencial" if categoria["tipo"] == "ESSENCIAL"
                 else "Não essencial"
             )
-
             categoria["total_formatado"] = formatar_moeda(total)
-
             if categoria["tipo"] == "ESSENCIAL":
                 essenciais += total
-
             elif categoria["tipo"] == "NAO_ESSENCIAL":
                 nao_essenciais += total
 
-        # =====================================
-        # CONSULTA AS PARCELAS DOS CARTÕES
-        # =====================================
-
+        # Total de parcelas do usuário no período.
         cursor.execute("""
             SELECT COALESCE(SUM(pc.valor), 0) AS total
-
             FROM parcelas_cartao pc
-
             INNER JOIN faturas f
                 ON f.id = pc.fatura_id
-
+            INNER JOIN compras_cartao cc
+                ON cc.id = pc.compra_id
             WHERE f.mes_referencia >= %s
-            AND f.mes_referencia < %s
-
-        """, (inicio_mes, proximo_mes))
-
-        compras_cartao = (
-            cursor.fetchone()["total"] or Decimal("0.00")
-        )
-
-        # =====================================
-        # CALCULA OS RESULTADOS
-        # =====================================
+              AND f.mes_referencia < %s
+              AND pc.usuario_id = %s
+              AND f.usuario_id = %s
+              AND cc.usuario_id = %s
+        """, (
+            inicio_mes, proximo_mes,
+            usuario_id, usuario_id, usuario_id
+        ))
+        compras_cartao = cursor.fetchone()["total"] or Decimal("0.00")
 
         despesas_total = essenciais + nao_essenciais
-
         resultado_mes = receitas_total - despesas_total
 
-        # =====================================
-        # CALCULA O GRÁFICO
-        # =====================================
-
         if despesas_total > 0:
-
             essenciais_graus = float(
                 (essenciais / despesas_total) * Decimal("360")
             )
-
             grafico_despesas = (
                 f"conic-gradient("
                 f"#16A36A 0deg {essenciais_graus}deg, "
                 f"#E9A23B {essenciais_graus}deg 360deg)"
             )
-
         else:
+            grafico_despesas = "conic-gradient(#E8EDF3 0deg 360deg)"
 
-            grafico_despesas = (
-                "conic-gradient(#E8EDF3 0deg 360deg)"
-            )
-
-
-       
-        # =====================================
-        # EVOLUÇÃO FINANCEIRA ANUAL
-        # JANEIRO A DEZEMBRO
-        # =====================================
-
+        # Estrutura fixa dos doze meses para o gráfico anual.
         nomes_meses_abreviados = [
-            "Jan", "Fev", "Mar", "Abr",
-            "Mai", "Jun", "Jul", "Ago",
-            "Set", "Out", "Nov", "Dez"
+            "Jan", "Fev", "Mar", "Abr", "Mai", "Jun",
+            "Jul", "Ago", "Set", "Out", "Nov", "Dez"
         ]
-
-        evolucao_mensal = []
-
-        # Cria os 12 meses do ano selecionado
-        for numero_mes in range(1, 13):
-
-            evolucao_mensal.append({
+        evolucao_mensal = [
+            {
                 "ano": ano_selecionado,
                 "numero_mes": numero_mes,
                 "mes_label": nomes_meses_abreviados[numero_mes - 1],
                 "receitas": Decimal("0.00"),
                 "despesas": Decimal("0.00")
-            })
-
-        # Define o período completo do ano
+            }
+            for numero_mes in range(1, 13)
+        ]
         inicio_evolucao = date(ano_selecionado, 1, 1)
         fim_evolucao = date(ano_selecionado + 1, 1, 1)
 
-        # Consulta receitas, despesas e parcelas dos cartões
         cursor.execute("""
             SELECT
                 YEAR(m.data_movimentacao) AS ano,
                 MONTH(m.data_movimentacao) AS mes,
                 m.tipo_movimentacao,
                 COALESCE(SUM(m.valor), 0) AS total
-
             FROM (
-
                 SELECT
                     r.data_recebimento AS data_movimentacao,
                     'RECEITA' AS tipo_movimentacao,
                     r.valor
                 FROM receitas r
                 WHERE r.data_recebimento >= %s
-                AND r.data_recebimento < %s
+                  AND r.data_recebimento < %s
+                  AND r.usuario_id = %s
 
                 UNION ALL
 
@@ -5163,7 +4259,8 @@ def relatorios():
                     d.valor
                 FROM despesas d
                 WHERE d.data_despesa >= %s
-                AND d.data_despesa < %s
+                  AND d.data_despesa < %s
+                  AND d.usuario_id = %s
 
                 UNION ALL
 
@@ -5174,92 +4271,62 @@ def relatorios():
                 FROM parcelas_cartao pc
                 INNER JOIN faturas f
                     ON f.id = pc.fatura_id
+                INNER JOIN compras_cartao cc
+                    ON cc.id = pc.compra_id
                 WHERE f.mes_referencia >= %s
-                AND f.mes_referencia < %s
-
+                  AND f.mes_referencia < %s
+                  AND pc.usuario_id = %s
+                  AND f.usuario_id = %s
+                  AND cc.usuario_id = %s
             ) AS m
-
             GROUP BY
                 YEAR(m.data_movimentacao),
                 MONTH(m.data_movimentacao),
                 m.tipo_movimentacao
-
             ORDER BY ano, mes
-
         """, (
+            inicio_evolucao, fim_evolucao, usuario_id,
+            inicio_evolucao, fim_evolucao, usuario_id,
             inicio_evolucao, fim_evolucao,
-            inicio_evolucao, fim_evolucao,
-            inicio_evolucao, fim_evolucao
+            usuario_id, usuario_id, usuario_id
         ))
 
-        # Relaciona os resultados aos respectivos meses
         periodos_por_chave = {
             (periodo["ano"], periodo["numero_mes"]): periodo
             for periodo in evolucao_mensal
         }
-
         for registro in cursor.fetchall():
-
             chave = (registro["ano"], registro["mes"])
             periodo = periodos_por_chave.get(chave)
-
             if periodo is not None:
-
                 total = registro["total"] or Decimal("0.00")
-
                 if registro["tipo_movimentacao"] == "RECEITA":
                     periodo["receitas"] = total
                 else:
                     periodo["despesas"] = total
 
-        # Calcula o maior valor para dimensionar as barras
         maior_valor = max(
-            (
-                max(periodo["receitas"], periodo["despesas"])
-                for periodo in evolucao_mensal
-            ),
+            (max(periodo["receitas"], periodo["despesas"])
+             for periodo in evolucao_mensal),
             default=Decimal("0.00")
         )
-
-        # Calcula o saldo e formata os valores
         for periodo in evolucao_mensal:
-
-            periodo["saldo"] = (
-                periodo["receitas"] - periodo["despesas"]
-            )
-
-            periodo["receitas_formatado"] = formatar_moeda(
-                periodo["receitas"]
-            )
-
-            periodo["despesas_formatado"] = formatar_moeda(
-                periodo["despesas"]
-            )
-
-            periodo["saldo_formatado"] = formatar_moeda(
-                periodo["saldo"]
-            )
-
+            periodo["saldo"] = periodo["receitas"] - periodo["despesas"]
+            periodo["receitas_formatado"] = formatar_moeda(periodo["receitas"])
+            periodo["despesas_formatado"] = formatar_moeda(periodo["despesas"])
+            periodo["saldo_formatado"] = formatar_moeda(periodo["saldo"])
             if maior_valor > 0:
-
                 periodo["receitas_largura"] = float(
                     periodo["receitas"] / maior_valor * Decimal("100")
                 )
-
                 periodo["despesas_largura"] = float(
                     periodo["despesas"] / maior_valor * Decimal("100")
                 )
-
             else:
-
                 periodo["receitas_largura"] = 0
                 periodo["despesas_largura"] = 0
 
-
-        # =====================================
-        # CONSULTA AS MOVIMENTAÇÕES DO PERÍODO
-        # =====================================
-
+        # Movimentações do período, isoladas pela conta ativa.
         cursor.execute("""
             SELECT
                 tipo_movimentacao,
@@ -5268,9 +4335,7 @@ def relatorios():
                 data_movimentacao,
                 categoria,
                 ordem_id
-
             FROM (
-
                 SELECT
                     'RECEITA' AS tipo_movimentacao,
                     r.descricao,
@@ -5278,11 +4343,10 @@ def relatorios():
                     r.data_recebimento AS data_movimentacao,
                     'Receita' AS categoria,
                     r.id AS ordem_id
-
                 FROM receitas r
-
                 WHERE r.data_recebimento >= %s
-                AND r.data_recebimento < %s
+                  AND r.data_recebimento < %s
+                  AND r.usuario_id = %s
 
                 UNION ALL
 
@@ -5293,20 +4357,17 @@ def relatorios():
                     d.data_despesa AS data_movimentacao,
                     c.nome AS categoria,
                     d.id AS ordem_id
-
                 FROM despesas d
-
                 INNER JOIN categorias c
                     ON c.id = d.categoria_id
-
                 WHERE d.data_despesa >= %s
-                AND d.data_despesa < %s
+                  AND d.data_despesa < %s
+                  AND d.usuario_id = %s
 
                 UNION ALL
 
                 SELECT
                     'DESPESA' AS tipo_movimentacao,
-
                     CONCAT(
                         cc.descricao,
                         ' - parcela ',
@@ -5314,111 +4375,70 @@ def relatorios():
                         '/',
                         cc.numero_parcelas
                     ) AS descricao,
-
                     pc.valor,
                     f.mes_referencia AS data_movimentacao,
                     c.nome AS categoria,
                     pc.id AS ordem_id
-
                 FROM parcelas_cartao pc
-
                 INNER JOIN faturas f
                     ON f.id = pc.fatura_id
-
                 INNER JOIN compras_cartao cc
                     ON cc.id = pc.compra_id
-
                 INNER JOIN categorias c
                     ON c.id = cc.categoria_id
-
                 WHERE f.mes_referencia >= %s
-                AND f.mes_referencia < %s
-
+                  AND f.mes_referencia < %s
+                  AND pc.usuario_id = %s
+                  AND f.usuario_id = %s
+                  AND cc.usuario_id = %s
             ) AS movimentacoes
-
             ORDER BY data_movimentacao DESC, ordem_id DESC
-
         """, (
-            inicio_mes,
-            proximo_mes,
-            inicio_mes,
-            proximo_mes,
-            inicio_mes,
-            proximo_mes
+            inicio_mes, proximo_mes, usuario_id,
+            inicio_mes, proximo_mes, usuario_id,
+            inicio_mes, proximo_mes, usuario_id, usuario_id, usuario_id
         ))
-
         movimentacoes = cursor.fetchall()
 
-        # =====================================
-        # FORMATA AS MOVIMENTAÇÕES
-        # =====================================
-
         for movimentacao in movimentacoes:
-
-            movimentacao["valor_formatado"] = formatar_moeda(
-                movimentacao["valor"]
-            )
-
+            movimentacao["valor_formatado"] = formatar_moeda(movimentacao["valor"])
             movimentacao["data_formatada"] = (
                 movimentacao["data_movimentacao"].strftime("%d/%m/%Y")
             )
-
             if movimentacao["tipo_movimentacao"] == "RECEITA":
-
                 movimentacao["tipo_label"] = "Receita"
                 movimentacao["sinal"] = "+"
-
             else:
-
                 movimentacao["tipo_label"] = "Despesa"
                 movimentacao["sinal"] = "-"
 
     except Error as erro_banco:
-
         print("Erro ao gerar relatório:", erro_banco)
-
         erro = "Não foi possível carregar os dados do relatório."
-
     finally:
-
-        # Fecha o cursor e a conexão
         if cursor is not None:
             cursor.close()
-
         if conexao is not None and conexao.is_connected():
             conexao.close()
 
-    # =====================================
-    # ENVIA OS DADOS PARA O HTML
-    # =====================================
-
     despesas_total = essenciais + nao_essenciais
     resultado_mes = receitas_total - despesas_total
-
     return render_template(
         "relatorios.html",
-
         meses=meses,
         anos=anos,
-
         mes_selecionado=mes_selecionado,
         ano_selecionado=ano_selecionado,
-
         receitas_total=formatar_moeda(receitas_total),
         despesas_total=formatar_moeda(despesas_total),
         resultado_mes=formatar_moeda(resultado_mes),
-
         essenciais_total=formatar_moeda(essenciais),
         nao_essenciais_total=formatar_moeda(nao_essenciais),
         compras_cartao_total=formatar_moeda(compras_cartao),
-
         grafico_despesas=grafico_despesas,
-        
         evolucao_mensal=evolucao_mensal,
-
         despesas_por_categoria=despesas_por_categoria,
         movimentacoes=movimentacoes,
-
         erro=erro
     )
 
@@ -5429,56 +4449,30 @@ def relatorios():
 
 @app.route("/relatorios/exportar-excel")
 def exportar_relatorio_excel():
-
-    # Identifica o mês e o ano selecionados
+    usuario_id = session.get("usuario_id")
     hoje = date.today()
+    mes_selecionado = request.args.get("mes", default=hoje.month, type=int)
+    ano_selecionado = request.args.get("ano", default=hoje.year, type=int)
 
-    mes_selecionado = request.args.get(
-        "mes",
-        default=hoje.month,
-        type=int
-    )
-
-    ano_selecionado = request.args.get(
-        "ano",
-        default=hoje.year,
-        type=int
-    )
-
-    # Valida os filtros
     if mes_selecionado < 1 or mes_selecionado > 12:
         mes_selecionado = hoje.month
-
     if ano_selecionado < 2000 or ano_selecionado > 2100:
         ano_selecionado = hoje.year
 
-    # Define o período consultado
-    inicio_mes = date(
-        ano_selecionado,
-        mes_selecionado,
-        1
-    )
-
+    inicio_mes = date(ano_selecionado, mes_selecionado, 1)
     if mes_selecionado == 12:
         proximo_mes = date(ano_selecionado + 1, 1, 1)
     else:
-        proximo_mes = date(
-            ano_selecionado,
-            mes_selecionado + 1,
-            1
-        )
+        proximo_mes = date(ano_selecionado, mes_selecionado + 1, 1)
 
     conexao = None
     cursor = None
     movimentacoes = []
-
     try:
-
-        # Conecta ao banco de dados
         conexao = conectar()
         cursor = conexao.cursor(dictionary=True)
 
-        # Consulta receitas, despesas e parcelas dos cartões
+        # Exporta somente receitas, despesas e parcelas da conta ativa.
         cursor.execute("""
             SELECT
                 r.data_recebimento AS data,
@@ -5488,19 +4482,16 @@ def exportar_relatorio_excel():
                 'Receita' AS classificacao,
                 r.valor,
                 'Receita' AS origem,
-
                 CASE r.tipo
                     WHEN 'SALARIO' THEN 'Salário'
                     WHEN 'RENDA_EXTRA' THEN 'Renda extra'
                     ELSE 'Outra receita'
                 END AS referencia,
-
                 r.observacoes
-
             FROM receitas r
-
             WHERE r.data_recebimento >= %s
-            AND r.data_recebimento < %s
+              AND r.data_recebimento < %s
+              AND r.usuario_id = %s
 
             UNION ALL
 
@@ -5509,15 +4500,12 @@ def exportar_relatorio_excel():
                 'Despesa' AS movimento,
                 d.descricao,
                 c.nome AS categoria,
-
                 CASE c.tipo
                     WHEN 'ESSENCIAL' THEN 'Essencial'
                     ELSE 'Não essencial'
                 END AS classificacao,
-
                 d.valor,
                 'Despesa' AS origem,
-
                 CASE d.forma_pagamento
                     WHEN 'PIX' THEN 'PIX'
                     WHEN 'DEBITO' THEN 'Cartão de débito'
@@ -5526,23 +4514,19 @@ def exportar_relatorio_excel():
                     WHEN 'BOLETO' THEN 'Boleto'
                     ELSE 'Outro'
                 END AS referencia,
-
                 d.observacoes
-
             FROM despesas d
-
             INNER JOIN categorias c
                 ON c.id = d.categoria_id
-
             WHERE d.data_despesa >= %s
-            AND d.data_despesa < %s
+              AND d.data_despesa < %s
+              AND d.usuario_id = %s
 
             UNION ALL
 
             SELECT
                 f.mes_referencia AS data,
                 'Despesa' AS movimento,
-
                 CONCAT(
                     cc.descricao,
                     ' - parcela ',
@@ -5550,17 +4534,13 @@ def exportar_relatorio_excel():
                     '/',
                     cc.numero_parcelas
                 ) AS descricao,
-
                 cat.nome AS categoria,
-
                 CASE cat.tipo
                     WHEN 'ESSENCIAL' THEN 'Essencial'
                     ELSE 'Não essencial'
                 END AS classificacao,
-
                 pc.valor,
                 'Cartão de crédito' AS origem,
-
                 CONCAT(
                     cart.nome,
                     ' - ',
@@ -5568,84 +4548,57 @@ def exportar_relatorio_excel():
                     ' final ',
                     cart.ultimos_quatro
                 ) AS referencia,
-
                 cc.observacoes
-
             FROM parcelas_cartao pc
-
             INNER JOIN faturas f
                 ON f.id = pc.fatura_id
-
             INNER JOIN compras_cartao cc
                 ON cc.id = pc.compra_id
-
             INNER JOIN categorias cat
                 ON cat.id = cc.categoria_id
-
             INNER JOIN cartoes cart
                 ON cart.id = cc.cartao_id
-
             WHERE f.mes_referencia >= %s
-            AND f.mes_referencia < %s
-
+              AND f.mes_referencia < %s
+              AND pc.usuario_id = %s
+              AND f.usuario_id = %s
+              AND cc.usuario_id = %s
+              AND cart.usuario_id = %s
             ORDER BY data ASC, descricao ASC
-
         """, (
-            inicio_mes,
-            proximo_mes,
-            inicio_mes,
-            proximo_mes,
-            inicio_mes,
-            proximo_mes
+            inicio_mes, proximo_mes, usuario_id,
+            inicio_mes, proximo_mes, usuario_id,
+            inicio_mes, proximo_mes,
+            usuario_id, usuario_id, usuario_id, usuario_id
         ))
-
         movimentacoes = cursor.fetchall()
 
     except Error as erro_banco:
-
         print("Erro ao exportar relatório:", erro_banco)
-
         return (
             "Não foi possível gerar o relatório. "
             "Verifique a conexão com o banco de dados.",
             500
         )
-
     finally:
-
-        # Fecha o cursor e a conexão
         if cursor is not None:
             cursor.close()
-
         if conexao is not None and conexao.is_connected():
             conexao.close()
 
-    # Identifica o nome do mês
     nomes_meses = [
-        "Janeiro", "Fevereiro", "Março",
-        "Abril", "Maio", "Junho",
-        "Julho", "Agosto", "Setembro",
-        "Outubro", "Novembro", "Dezembro"
+        "Janeiro", "Fevereiro", "Março", "Abril",
+        "Maio", "Junho", "Julho", "Agosto",
+        "Setembro", "Outubro", "Novembro", "Dezembro"
     ]
+    periodo = f"{nomes_meses[mes_selecionado - 1]} de {ano_selecionado}"
+    arquivo = gerar_planilha_financeira(movimentacoes, periodo)
 
-    periodo = (
-        f"{nomes_meses[mes_selecionado - 1]} "
-        f"de {ano_selecionado}"
-    )
-
-    # Gera a planilha Excel
-    arquivo = gerar_planilha_financeira(
-        movimentacoes,
-        periodo
-    )
-
-    # Envia o arquivo para download
     return send_file(
         arquivo,
         as_attachment=True,
         download_name=(
-            f"relatorio_financeiro_"
-            f"{ano_selecionado}_"
+            f"relatorio_financeiro_{ano_selecionado}_"
             f"{mes_selecionado:02d}.xlsx"
         ),
         mimetype=(
@@ -5655,129 +4608,92 @@ def exportar_relatorio_excel():
     )
 
 
-
 # =====================================
 # METAS FINANCEIRAS
 # =====================================
 
 @app.route("/metas", methods=["GET", "POST"])
 def gerenciar_metas():
-
+    usuario_id = session.get("usuario_id")
     mensagem = None
     erro = None
     metas = []
 
     if request.args.get("salvo") == "1":
-
         mensagem = "Meta cadastrada com sucesso!"
-
     elif request.args.get("aporte_salvo") == "1":
-
         mensagem = "Aporte registrado com sucesso!"
-
     elif request.args.get("erro_aporte"):
-
         erro = request.args.get("erro_aporte")
 
-    # =====================================
-    # CADASTRAR UMA NOVA META
-    # =====================================
-
+    # Cadastro de meta vinculado ao usuário autenticado.
     if request.method == "POST":
-
         conexao = None
         cursor = None
-
         try:
-
             nome = request.form.get("nome", "").strip()
-
-            descricao = request.form.get(
-                "descricao", ""
-            ).strip()
-
-            valor_texto = request.form.get(
-                "valor_objetivo", ""
-            ).strip()
-
-            data_limite_texto = request.form.get(
-                "data_limite", ""
-            ).strip()
+            descricao = request.form.get("descricao", "").strip()
+            valor_texto = request.form.get("valor_objetivo", "").strip()
+            data_limite_texto = request.form.get("data_limite", "").strip()
 
             if not nome:
                 raise ValueError("Informe o nome da meta.")
-
             if not valor_texto:
                 raise ValueError("Informe o valor da meta.")
 
             valor_objetivo = converter_valor(valor_texto)
-
             if valor_objetivo <= Decimal("0.00"):
-                raise ValueError(
-                    "O valor da meta precisa ser maior que zero."
-                )
+                raise ValueError("O valor da meta precisa ser maior que zero.")
 
             if data_limite_texto:
-                data_limite = date.fromisoformat(
-                    data_limite_texto
-                )
+                try:
+                    data_limite = date.fromisoformat(data_limite_texto)
+                except ValueError:
+                    raise ValueError("Informe uma data limite válida.")
             else:
                 data_limite = None
 
             conexao = conectar()
             cursor = conexao.cursor()
-
             cursor.execute("""
                 INSERT INTO metas_financeiras (
+                    usuario_id,
                     nome,
                     descricao,
                     valor_objetivo,
                     data_limite
                 )
-                VALUES (%s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s)
             """, (
+                usuario_id,
                 nome,
                 descricao or None,
                 valor_objetivo,
                 data_limite
             ))
-
             conexao.commit()
-
-            return redirect(
-                url_for("gerenciar_metas", salvo="1")
-            )
+            return redirect(url_for("gerenciar_metas", salvo="1"))
 
         except (InvalidOperation, ValueError) as erro_validacao:
-
             erro = str(erro_validacao)
-
+            if conexao is not None and conexao.is_connected():
+                conexao.rollback()
         except Error as erro_banco:
-
             print("Erro ao cadastrar meta:", erro_banco)
-
             erro = "Não foi possível cadastrar a meta."
-
+            if conexao is not None and conexao.is_connected():
+                conexao.rollback()
         finally:
-
             if cursor is not None:
                 cursor.close()
-
             if conexao is not None and conexao.is_connected():
                 conexao.close()
 
-    # =====================================
-    # CONSULTAR METAS E APORTES
-    # =====================================
-
     conexao = None
     cursor = None
-
     try:
-
         conexao = conectar()
         cursor = conexao.cursor(dictionary=True)
-
         cursor.execute("""
             SELECT
                 m.id,
@@ -5785,98 +4701,49 @@ def gerenciar_metas():
                 m.descricao,
                 m.valor_objetivo,
                 m.data_limite,
-
                 COALESCE(SUM(a.valor), 0) AS total_guardado
-
             FROM metas_financeiras m
-
             LEFT JOIN aportes_metas a
                 ON a.meta_id = m.id
-
+               AND a.usuario_id = %s
             WHERE m.ativa = TRUE
-
+              AND m.usuario_id = %s
             GROUP BY
                 m.id,
                 m.nome,
                 m.descricao,
                 m.valor_objetivo,
                 m.data_limite
-
             ORDER BY m.id DESC
-
-        """)
-
+        """, (usuario_id, usuario_id))
         metas = cursor.fetchall()
 
-        # Calcula o progresso de cada meta
-
         for meta in metas:
-
-            valor_objetivo = Decimal(
-                str(meta["valor_objetivo"] or 0)
+            valor_objetivo = Decimal(str(meta["valor_objetivo"] or 0))
+            total_guardado = Decimal(str(meta["total_guardado"] or 0))
+            restante = max(valor_objetivo - total_guardado, Decimal("0.00"))
+            percentual = (
+                (total_guardado / valor_objetivo) * Decimal("100")
+                if valor_objetivo > 0 else Decimal("0.00")
             )
 
-            total_guardado = Decimal(
-                str(meta["total_guardado"] or 0)
-            )
-
-            restante = valor_objetivo - total_guardado
-
-            if restante < 0:
-                restante = Decimal("0.00")
-
-            if valor_objetivo > 0:
-
-                percentual = (
-                    total_guardado / valor_objetivo
-                ) * Decimal("100")
-
-            else:
-
-                percentual = Decimal("0.00")
-
-            meta["valor_objetivo_formatado"] = (
-                formatar_moeda(valor_objetivo)
-            )
-
-            meta["total_guardado_formatado"] = (
-                formatar_moeda(total_guardado)
-            )
-
-            meta["valor_restante_formatado"] = (
-                formatar_moeda(restante)
-            )
-
-            meta["percentual_formatado"] = (
-                f"{percentual:.1f}".replace(".", ",")
-            )
-
-            meta["largura_barra"] = min(
-                float(percentual),
-                100.0
-            )
-
-            meta["concluida"] = (
-                total_guardado >= valor_objetivo
-            )
-
+            meta["valor_objetivo_formatado"] = formatar_moeda(valor_objetivo)
+            meta["total_guardado_formatado"] = formatar_moeda(total_guardado)
+            meta["valor_restante_formatado"] = formatar_moeda(restante)
+            meta["percentual_formatado"] = f"{percentual:.1f}".replace(".", ",")
+            meta["largura_barra"] = min(float(percentual), 100.0)
+            meta["concluida"] = total_guardado >= valor_objetivo
             meta["data_limite_formatada"] = (
                 meta["data_limite"].strftime("%d/%m/%Y")
-                if meta["data_limite"]
-                else "Sem prazo definido"
+                if meta["data_limite"] else "Sem prazo definido"
             )
 
     except Error as erro_banco:
-
         print("Erro ao consultar metas:", erro_banco)
-
         erro = erro or "Não foi possível carregar as metas."
-
     finally:
-
         if cursor is not None:
             cursor.close()
-
         if conexao is not None and conexao.is_connected():
             conexao.close()
 
@@ -5888,6 +4755,7 @@ def gerenciar_metas():
         hoje=date.today().isoformat()
     )
 
+
 # =====================================
 # REGISTRAR APORTE EM UMA META
 # =====================================
@@ -5897,68 +4765,54 @@ def gerenciar_metas():
     methods=["POST"]
 )
 def registrar_aporte_meta(meta_id):
-
+    usuario_id = session.get("usuario_id")
     conexao = None
     cursor = None
 
     try:
+        valor_texto = request.form.get("valor", "").strip()
+        data_texto = request.form.get("data_aporte", "").strip()
+        descricao = request.form.get("descricao", "").strip()
 
-        # Recebe os dados do formulário
-        valor_texto = request.form.get(
-            "valor", ""
-        ).strip()
-
-        data_texto = request.form.get(
-            "data_aporte", ""
-        ).strip()
-
-        descricao = request.form.get(
-            "descricao", ""
-        ).strip()
-
-        # Valida o valor
         if not valor_texto:
             raise ValueError("Informe o valor do aporte.")
-
         valor = converter_valor(valor_texto)
-
         if valor <= Decimal("0.00"):
-            raise ValueError(
-                "O aporte precisa ser maior que zero."
-            )
+            raise ValueError("O aporte precisa ser maior que zero.")
 
-        # Valida a data
         if not data_texto:
             raise ValueError("Informe a data do aporte.")
-
-        data_aporte = date.fromisoformat(data_texto)
+        try:
+            data_aporte = date.fromisoformat(data_texto)
+        except ValueError:
+            raise ValueError("Informe uma data de aporte válida.")
 
         conexao = conectar()
         cursor = conexao.cursor(dictionary=True)
 
-        # Confirma que a meta existe e está ativa
+        # Só permite aportar em meta ativa pertencente ao usuário conectado.
         cursor.execute("""
             SELECT id
             FROM metas_financeiras
             WHERE id = %s
-            AND ativa = TRUE
-        """, (meta_id,))
-
-        meta = cursor.fetchone()
-
-        if meta is None:
+              AND usuario_id = %s
+              AND ativa = TRUE
+            FOR UPDATE
+        """, (meta_id, usuario_id))
+        if cursor.fetchone() is None:
             raise ValueError("Meta financeira não encontrada.")
 
-        # Registra o aporte
         cursor.execute("""
             INSERT INTO aportes_metas (
+                usuario_id,
                 meta_id,
                 valor,
                 data_aporte,
                 descricao
             )
-            VALUES (%s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s)
         """, (
+            usuario_id,
             meta_id,
             valor,
             data_aporte,
@@ -5966,39 +4820,25 @@ def registrar_aporte_meta(meta_id):
         ))
 
         conexao.commit()
-
-        return redirect(
-            url_for(
-                "gerenciar_metas",
-                aporte_salvo="1"
-            )
-        )
+        return redirect(url_for("gerenciar_metas", aporte_salvo="1"))
 
     except (InvalidOperation, ValueError) as erro_validacao:
-
-        return redirect(
-            url_for(
-                "gerenciar_metas",
-                erro_aporte=str(erro_validacao)
-            )
-        )
+        if conexao is not None and conexao.is_connected():
+            conexao.rollback()
+        return redirect(url_for("gerenciar_metas", erro_aporte=str(erro_validacao)))
 
     except Error as erro_banco:
-
         print("Erro ao registrar aporte:", erro_banco)
-
-        return redirect(
-            url_for(
-                "gerenciar_metas",
-                erro_aporte="Não foi possível registrar o aporte."
-            )
-        )
+        if conexao is not None and conexao.is_connected():
+            conexao.rollback()
+        return redirect(url_for(
+            "gerenciar_metas",
+            erro_aporte="Não foi possível registrar o aporte."
+        ))
 
     finally:
-
         if cursor is not None:
             cursor.close()
-
         if conexao is not None and conexao.is_connected():
             conexao.close()
 

@@ -108,6 +108,7 @@
             </div>
 
             <form method="POST" class="purchase-form" id="form-editar-compra">
+                <input type="hidden" name="csrf_token" value="{{ csrf_auth_token }}">
 
                 <!-- CARTÃO -->
                 <div class="purchase-field">

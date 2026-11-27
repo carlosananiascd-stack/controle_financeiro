@@ -126,6 +126,7 @@
                     action="{{ url_for('editar_receita', receita_id=receita.id) }}"
                     class="income-form"
                 >
+                <input type="hidden" name="csrf_token" value="{{ csrf_auth_token }}">
 
                     <div class="form-grid">
 

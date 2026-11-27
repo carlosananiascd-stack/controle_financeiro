@@ -234,6 +234,7 @@
             </div>
 
             <form method="POST" class="income-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_auth_token }}">
 
                 <div class="form-grid">
 
@@ -429,6 +430,7 @@
         action="{{ url_for('registrar_aporte_meta', meta_id=meta.id) }}"
         class="income-form"
     >
+                <input type="hidden" name="csrf_token" value="{{ csrf_auth_token }}">
 
         <div class="form-grid">
 
