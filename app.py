@@ -659,60 +659,64 @@ def inicio():
         receitas_total = cursor.fetchone()["total"] or Decimal("0.00")
 
 
-        # =====================================
+                # =====================================
         # CONSULTA AS DESPESAS POR CATEGORIA
         # =====================================
 
-       cursor.execute("""
-    SELECT
-        c.tipo,
-        COALESCE(SUM(m.valor), 0) AS total
+        cursor.execute("""
+            SELECT
+                c.tipo,
+                COALESCE(SUM(m.valor), 0) AS total
 
-    FROM (
+            FROM (
 
-        SELECT
-            d.categoria_id,
-            d.valor
+                SELECT
+                    d.categoria_id,
+                    d.valor
 
-        FROM despesas d
+                FROM despesas d
 
-        WHERE d.data_despesa >= %s
-        AND d.data_despesa < %s
-        AND d.usuario_id = %s
+                WHERE d.data_despesa >= %s
+                  AND d.data_despesa < %s
+                  AND d.usuario_id = %s
 
-        UNION ALL
+                UNION ALL
 
-        SELECT
-            cc.categoria_id,
-            pc.valor
+                SELECT
+                    cc.categoria_id,
+                    pc.valor
 
-        FROM parcelas_cartao pc
+                FROM parcelas_cartao pc
 
-        INNER JOIN faturas f
-            ON f.id = pc.fatura_id
+                INNER JOIN faturas f
+                    ON f.id = pc.fatura_id
 
-        INNER JOIN compras_cartao cc
-            ON cc.id = pc.compra_id
+                INNER JOIN compras_cartao cc
+                    ON cc.id = pc.compra_id
 
-        WHERE f.mes_referencia >= %s
-        AND f.mes_referencia < %s
-        AND pc.usuario_id = %s
+                WHERE f.mes_referencia >= %s
+                  AND f.mes_referencia < %s
+                  AND pc.usuario_id = %s
+                  AND f.usuario_id = %s
+                  AND cc.usuario_id = %s
 
-    ) AS m
+            ) AS m
 
-    INNER JOIN categorias c
-        ON c.id = m.categoria_id
+            INNER JOIN categorias c
+                ON c.id = m.categoria_id
 
-    GROUP BY c.tipo
+            GROUP BY c.tipo
 
-""", (
-    inicio_mes,
-    proximo_mes,
-    usuario_id,
-    inicio_mes,
-    proximo_mes,
-    usuario_id
-))
+        """, (
+            inicio_mes,
+            proximo_mes,
+            usuario_id,
+            inicio_mes,
+            proximo_mes,
+            usuario_id,
+            usuario_id,
+            usuario_id
+        ))
 
         categorias = cursor.fetchall()
 
@@ -798,7 +802,7 @@ def inicio():
         # CONSULTA OS ORÇAMENTOS DO MÊS
         # =====================================
 
-                cursor.execute("""
+        cursor.execute("""
             SELECT
                 c.nome AS categoria,
                 oc.valor_orcado,
@@ -1062,6 +1066,8 @@ def gerenciar_receitas():
 
     mensagem = None
     erro = None
+    # Identifica o usuário conectado
+    usuario_id = session.get("usuario_id")
 
     # Verifica se o formulário foi enviado
 
@@ -1109,18 +1115,19 @@ def gerenciar_receitas():
 
             cursor = conexao.cursor()
 
-            # Insere a receita no MySQL
-
+                        # Insere a receita no MySQL
             cursor.execute("""
                 INSERT INTO receitas (
+                    usuario_id,
                     descricao,
                     tipo,
                     valor,
                     data_recebimento,
                     observacoes
                 )
-                VALUES (%s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s)
             """, (
+                usuario_id,
                 descricao,
                 tipo,
                 valor,
@@ -1183,10 +1190,13 @@ def gerenciar_receitas():
 
             FROM receitas
 
+            WHERE usuario_id = %s
+
             ORDER BY data_recebimento DESC, id DESC
 
             LIMIT 50
-        """)
+
+        """, (usuario_id,))
 
         receitas = cursor.fetchall()
 
@@ -1269,6 +1279,7 @@ def editar_receita(receita_id):
     cursor = None
     receita = None
     erro = None
+    usuario_id = session.get("usuario_id")
 
     try:
 
@@ -1277,7 +1288,7 @@ def editar_receita(receita_id):
 
         cursor = conexao.cursor(dictionary=True)
 
-        # Busca a receita pelo identificador
+                # Busca somente uma receita pertencente ao usuário conectado
         cursor.execute("""
             SELECT
                 id,
@@ -1290,7 +1301,9 @@ def editar_receita(receita_id):
             FROM receitas
 
             WHERE id = %s
-        """, (receita_id,))
+              AND usuario_id = %s
+
+        """, (receita_id, usuario_id))
 
         receita = cursor.fetchone()
 
@@ -1356,7 +1369,7 @@ def editar_receita(receita_id):
                     "Informe uma data de recebimento válida."
                 )
 
-            # Atualiza a receita existente
+                       # Atualiza somente a receita pertencente ao usuário conectado
             cursor.execute("""
                 UPDATE receitas
 
@@ -1368,13 +1381,16 @@ def editar_receita(receita_id):
                     observacoes = %s
 
                 WHERE id = %s
+                  AND usuario_id = %s
+
             """, (
                 descricao,
                 tipo,
                 valor,
                 data_recebimento,
                 observacoes or None,
-                receita_id
+                receita_id,
+                usuario_id
             ))
 
             # Confirma a atualização
@@ -1452,7 +1468,7 @@ def editar_receita(receita_id):
 
 @app.route("/receitas/<int:receita_id>/excluir", methods=["POST"])
 def excluir_receita(receita_id):
-
+    usuario_id = session.get("usuario_id")
     conexao = None
     cursor = None
 
@@ -1462,24 +1478,26 @@ def excluir_receita(receita_id):
         conexao = conectar()
         cursor = conexao.cursor(dictionary=True)
 
-        # Verifica se a receita existe
+                # Verifica se a receita pertence ao usuário conectado
         cursor.execute("""
             SELECT id
             FROM receitas
             WHERE id = %s
+              AND usuario_id = %s
             FOR UPDATE
-        """, (receita_id,))
+        """, (receita_id, usuario_id))
 
         receita = cursor.fetchone()
 
         if receita is None:
             raise ValueError("Receita não encontrada.")
 
-        # Exclui somente a receita selecionada
+        # Exclui somente a receita pertencente ao usuário conectado
         cursor.execute("""
             DELETE FROM receitas
             WHERE id = %s
-        """, (receita_id,))
+              AND usuario_id = %s
+        """, (receita_id, usuario_id))
 
         # Confirma a exclusão
         conexao.commit()
@@ -1531,6 +1549,9 @@ def gerenciar_gastos_essenciais():
 
     mensagem = None
     erro = None
+    
+     # Identifica o usuário conectado
+    usuario_id = session.get("usuario_id")
 
     # Verifica se o formulário foi enviado
 
@@ -1608,10 +1629,10 @@ def gerenciar_gastos_essenciais():
             if categoria is None:
                 raise ValueError("Selecione uma categoria essencial válida.")
 
-            # Registra a despesa
-
+            # Registra a despesa vinculada ao usuário conectado
             cursor.execute("""
                 INSERT INTO despesas (
+                    usuario_id,
                     categoria_id,
                     descricao,
                     valor,
@@ -1619,8 +1640,9 @@ def gerenciar_gastos_essenciais():
                     forma_pagamento,
                     observacoes
                 )
-                VALUES (%s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
             """, (
+                usuario_id,
                 categoria_id,
                 descricao,
                 valor,
@@ -1705,11 +1727,13 @@ def gerenciar_gastos_essenciais():
                 ON c.id = d.categoria_id
 
             WHERE c.tipo = 'ESSENCIAL'
+              AND d.usuario_id = %s
 
             ORDER BY d.data_despesa DESC, d.id DESC
 
             LIMIT 50
-        """)
+
+        """, (usuario_id,))
 
         despesas = cursor.fetchall()
 
@@ -1786,6 +1810,9 @@ def gerenciar_gastos_essenciais():
 def gerenciar_gastos_nao_essenciais():
     mensagem = None
     erro = None
+    
+    # Identifica o usuário conectado
+    usuario_id = session.get("usuario_id")
 
     # Verifica se o formulário foi enviado
 
@@ -1863,10 +1890,10 @@ def gerenciar_gastos_nao_essenciais():
             if categoria is None:
                 raise ValueError("Selecione uma categoria não essencial válida.")
 
-            # Registra a despesa
-
+                        # Registra a despesa vinculada ao usuário conectado
             cursor.execute("""
                 INSERT INTO despesas (
+                    usuario_id,
                     categoria_id,
                     descricao,
                     valor,
@@ -1874,8 +1901,9 @@ def gerenciar_gastos_nao_essenciais():
                     forma_pagamento,
                     observacoes
                 )
-                VALUES (%s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
             """, (
+                usuario_id,
                 categoria_id,
                 descricao,
                 valor,
@@ -1960,11 +1988,13 @@ def gerenciar_gastos_nao_essenciais():
                 ON c.id = d.categoria_id
 
             WHERE c.tipo = 'NAO_ESSENCIAL'
+              AND d.usuario_id = %s
 
             ORDER BY d.data_despesa DESC, d.id DESC
 
             LIMIT 50
-        """)
+
+        """, (usuario_id,))
 
         despesas = cursor.fetchall()
 
@@ -2049,7 +2079,10 @@ def editar_despesa(despesa_id):
     despesa = None
     categorias = []
     erro = None
-    tipo_categoria = None
+    tipo_categoria = None 
+    
+    # Identifica o usuário conectado
+    usuario_id = session.get("usuario_id")
 
     try:
         conexao = conectar()
@@ -2073,7 +2106,8 @@ def editar_despesa(despesa_id):
                 ON c.id = d.categoria_id
 
             WHERE d.id = %s
-        """, (despesa_id,))
+                AND d.usuario_id = %s
+                """, (despesa_id, usuario_id))
 
         despesa = cursor.fetchone()
 
@@ -2148,6 +2182,7 @@ def editar_despesa(despesa_id):
                     forma_pagamento = %s,
                     observacoes = %s
                 WHERE id = %s
+                    AND usuario_id = %s
             """, (
                 categoria_id,
                 descricao,
@@ -2155,7 +2190,8 @@ def editar_despesa(despesa_id):
                 data_despesa,
                 forma_pagamento,
                 observacoes or None,
-                despesa_id
+                despesa_id,
+                usuario_id
             ))
 
             conexao.commit()
@@ -2233,6 +2269,9 @@ def excluir_despesa(despesa_id):
 
     conexao = None
     cursor = None
+    
+    # Identifica o usuário conectado
+    usuario_id = session.get("usuario_id")
 
     # Identifica de qual página veio a solicitação
     tipo_solicitado = request.form.get("tipo_categoria", "")
@@ -2266,9 +2305,10 @@ def excluir_despesa(despesa_id):
                 ON c.id = d.categoria_id
 
             WHERE d.id = %s
+              AND d.usuario_id = %s
 
             FOR UPDATE
-        """, (despesa_id,))
+        """, (despesa_id, usuario_id))
 
         despesa = cursor.fetchone()
 
@@ -2283,7 +2323,8 @@ def excluir_despesa(despesa_id):
         cursor.execute("""
             DELETE FROM despesas
             WHERE id = %s
-        """, (despesa_id,))
+              AND usuario_id = %s
+        """, (despesa_id, usuario_id))
 
         # Confirma a exclusão no banco
         conexao.commit()
@@ -2335,6 +2376,9 @@ def gerenciar_cartoes():
 
     mensagem = None
     erro = None
+    
+    # Identifica o usuário conectado
+    usuario_id = session.get("usuario_id")
     
     # Filtros do histórico de compras
     filtro_cartao = request.args.get("filtro_cartao", "").strip()
@@ -2405,9 +2449,10 @@ def gerenciar_cartoes():
             conexao = conectar()
             cursor = conexao.cursor()
 
-            # Salva o cartão no MySQL
+                        # Salva o cartão vinculado ao usuário conectado
             cursor.execute("""
                 INSERT INTO cartoes (
+                    usuario_id,
                     nome,
                     bandeira,
                     ultimos_quatro,
@@ -2416,8 +2461,9 @@ def gerenciar_cartoes():
                     dia_vencimento,
                     ativo
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, TRUE)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, TRUE)
             """, (
+                usuario_id,
                 nome,
                 bandeira,
                 ultimos_quatro,
@@ -2481,23 +2527,47 @@ def gerenciar_cartoes():
                 COALESCE((
                     SELECT SUM(pc.valor)
                     FROM parcelas_cartao pc
+
                     INNER JOIN faturas f
                         ON f.id = pc.fatura_id
+
+                    INNER JOIN compras_cartao cc
+                        ON cc.id = pc.compra_id
+
                     WHERE f.cartao_id = c.id
+                      AND pc.usuario_id = %s
+                      AND f.usuario_id = %s
+                      AND cc.usuario_id = %s
+
                 ), 0) AS total_parcelas,
 
                 COALESCE((
                     SELECT SUM(pf.valor)
                     FROM pagamentos_fatura pf
+
                     INNER JOIN faturas f
                         ON f.id = pf.fatura_id
+
                     WHERE f.cartao_id = c.id
+                      AND pf.usuario_id = %s
+                      AND f.usuario_id = %s
+
                 ), 0) AS total_pago
 
             FROM cartoes c
 
+            WHERE c.usuario_id = %s
+
             ORDER BY c.ativo DESC, c.nome ASC
-        """)
+
+        """, (
+            usuario_id,
+            usuario_id,
+            usuario_id,
+            usuario_id,
+            usuario_id,
+            usuario_id
+        ))
 
         cartoes = cursor.fetchall()
         
@@ -2551,8 +2621,16 @@ def gerenciar_cartoes():
             filtro_data_final_obj = None
 
         # Monta as condições da pesquisa
-        condicoes_compras = []
-        parametros_compras = []
+        # Exibe somente compras e cartões do usuário conectado
+        condicoes_compras = [
+            "cc.usuario_id = %s",
+            "c.usuario_id = %s"
+        ]
+
+        parametros_compras = [
+            usuario_id,
+            usuario_id
+        ]
 
         if filtro_cartao_id is not None:
             condicoes_compras.append("cc.cartao_id = %s")
@@ -2602,7 +2680,8 @@ def gerenciar_cartoes():
 
         compras = cursor.fetchall()
         
-                        # Consulta as faturas, parcelas e pagamentos
+        # Consulta as faturas, parcelas e pagamentos
+        
         cursor.execute("""
             SELECT
                 f.id,
@@ -2629,6 +2708,7 @@ def gerenciar_cartoes():
                     fatura_id,
                     SUM(valor) AS total_fatura
                 FROM parcelas_cartao
+                WHERE usuario_id = %s
                 GROUP BY fatura_id
             ) parcelas
                 ON parcelas.fatura_id = f.id
@@ -2638,16 +2718,26 @@ def gerenciar_cartoes():
                     fatura_id,
                     SUM(valor) AS total_pago
                 FROM pagamentos_fatura
+                WHERE usuario_id = %s
                 GROUP BY fatura_id
             ) pagamentos
                 ON pagamentos.fatura_id = f.id
+
+            WHERE f.usuario_id = %s
+              AND c.usuario_id = %s
 
             ORDER BY
                 f.data_vencimento ASC,
                 c.nome ASC
 
             LIMIT 36
-        """)
+
+        """, (
+            usuario_id,
+            usuario_id,
+            usuario_id,
+            usuario_id
+        ))
 
         faturas = cursor.fetchall()
         
@@ -2664,7 +2754,7 @@ def gerenciar_cartoes():
                 ["%s"] * len(fatura_ids)
             )
 
-            cursor.execute(f"""
+        cursor.execute(f"""
                 SELECT
                     id,
                     fatura_id,
@@ -2676,11 +2766,13 @@ def gerenciar_cartoes():
                 FROM pagamentos_fatura
 
                 WHERE fatura_id IN ({marcadores})
+                  AND usuario_id = %s
 
                 ORDER BY data_pagamento DESC, id DESC
-            """, tuple(fatura_ids))
 
-            pagamentos = cursor.fetchall()
+            """, tuple(fatura_ids) + (usuario_id,))
+
+        pagamentos = cursor.fetchall()
         
 
         # Consulta as categorias disponíveis para compras
@@ -3071,6 +3163,9 @@ def editar_cartao(cartao_id):
     cursor = None
     cartao = None
     erro = None
+    
+    # Identifica o usuário conectado
+    usuario_id = session.get("usuario_id")
 
     try:
 
@@ -3090,8 +3185,8 @@ def editar_cartao(cartao_id):
                 ativo
             FROM cartoes
             WHERE id = %s
-        """, (cartao_id,))
-
+              AND usuario_id = %s
+        """, (cartao_id, usuario_id))
         cartao = cursor.fetchone()
 
         if cartao is None:
@@ -3165,6 +3260,7 @@ def editar_cartao(cartao_id):
                     dia_vencimento = %s,
                     ativo = %s
                 WHERE id = %s
+                  AND usuario_id = %s
             """, (
                 nome,
                 bandeira,
@@ -3173,7 +3269,8 @@ def editar_cartao(cartao_id):
                 dia_fechamento,
                 dia_vencimento,
                 ativo_texto == "1",
-                cartao_id
+                cartao_id,
+                usuario_id
             ))
 
             conexao.commit()
