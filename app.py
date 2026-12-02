@@ -35,6 +35,10 @@ from werkzeug.security import (
 import os
 import re
 import secrets
+import hashlib
+import smtplib
+import ssl
+from email.message import EmailMessage
 
 
 # Cria a aplicação Flask
@@ -91,6 +95,62 @@ def validar_token_csrf():
 # =====================================
 # FUNÇÃO PARA FORMATAR VALORES EM REAIS
 # =====================================
+
+def enviar_email_redefinicao(destinatario, nome, link):
+
+    servidor = os.getenv("MAIL_SERVER", "smtp.gmail.com").strip()
+    porta = int(os.getenv("MAIL_PORT", "587"))
+
+    usar_tls = os.getenv(
+        "MAIL_USE_TLS", "true"
+    ).strip().lower() in ("1", "true", "yes", "sim")
+
+    usuario = os.getenv("MAIL_USERNAME", "").strip()
+    senha = os.getenv("MAIL_PASSWORD", "")
+    remetente = os.getenv(
+        "MAIL_DEFAULT_SENDER", usuario
+    ).strip()
+
+    if not usuario or not senha or not remetente:
+        raise RuntimeError(
+            "As configurações de e-mail estão incompletas."
+        )
+
+    mensagem = EmailMessage()
+
+    mensagem["Subject"] = "Redefinição de senha - Meu Financeiro"
+    mensagem["From"] = remetente
+    mensagem["To"] = destinatario
+
+    mensagem.set_content(f"""
+Olá, {nome}!
+
+Recebemos uma solicitação para redefinir sua senha no Meu Financeiro.
+
+Para cadastrar uma nova senha, acesse o link abaixo:
+
+{link}
+
+Este link é válido por 30 minutos e poderá ser utilizado apenas uma vez.
+
+Se você não solicitou a redefinição, ignore este e-mail.
+
+Atenciosamente,
+Equipe Meu Financeiro
+""")
+
+    contexto_ssl = ssl.create_default_context()
+
+    with smtplib.SMTP(servidor, porta, timeout=20) as smtp:
+
+        smtp.ehlo()
+
+        if usar_tls:
+            smtp.starttls(context=contexto_ssl)
+            smtp.ehlo()
+
+        smtp.login(usuario, senha)
+        smtp.send_message(mensagem)
 
 def formatar_moeda(valor):
 
@@ -452,6 +512,302 @@ def cadastro_usuario():
 # LOGIN DE USUÁRIOS
 # =====================================
 
+
+@app.route("/esqueci-minha-senha", methods=["GET", "POST"])
+def solicitar_redefinicao_senha():
+
+    erro = None
+    mensagem = None
+
+    if request.method == "POST":
+
+        if not validar_token_csrf():
+            erro = "Formulário expirado. Atualize a página."
+            return render_template(
+                "recuperar_senha.html",
+                erro=erro
+            ), 400
+
+        email = request.form.get("email", "").strip().lower()
+
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+            erro = "Informe um endereço de e-mail válido."
+            return render_template(
+                "recuperar_senha.html",
+                erro=erro
+            ), 400
+
+        conexao = None
+        cursor = None
+
+        try:
+
+            conexao = conectar()
+            cursor = conexao.cursor(dictionary=True)
+
+            cursor.execute("""
+                SELECT id, nome, email
+                FROM usuarios
+                WHERE email = %s AND ativo = 1
+                LIMIT 1
+            """, (email,))
+
+            usuario = cursor.fetchone()
+
+            if usuario:
+
+                token = secrets.token_urlsafe(32)
+
+                token_hash = hashlib.sha256(
+                    token.encode("utf-8")
+                ).hexdigest()
+
+                cursor.execute("""
+                    UPDATE tokens_recuperacao_senha
+                    SET usado_em = UTC_TIMESTAMP()
+                    WHERE usuario_id = %s
+                    AND usado_em IS NULL
+                """, (usuario["id"],))
+
+                cursor.execute("""
+                    INSERT INTO tokens_recuperacao_senha
+                    (usuario_id, token_hash, expira_em)
+                    VALUES (
+                        %s,
+                        %s,
+                        DATE_ADD(UTC_TIMESTAMP(), INTERVAL 30 MINUTE)
+                    )
+                """, (usuario["id"], token_hash))
+
+                conexao.commit()
+
+                base_url = os.getenv(
+                    "APP_BASE_URL", request.host_url
+                ).rstrip("/")
+
+                link = (
+                    base_url
+                    + url_for("redefinir_senha", token=token)
+                )
+
+                try:
+
+                    enviar_email_redefinicao(
+                        usuario["email"],
+                        usuario["nome"],
+                        link
+                    )
+
+                except Exception as erro_email:
+
+                    print(
+                        "Erro ao enviar e-mail de recuperação:",
+                        erro_email
+                    )
+
+                    cursor.execute("""
+                        UPDATE tokens_recuperacao_senha
+                        SET usado_em = UTC_TIMESTAMP()
+                        WHERE token_hash = %s
+                    """, (token_hash,))
+
+                    conexao.commit()
+
+            mensagem = (
+                "Se o e-mail estiver cadastrado e ativo, "
+                "você receberá instruções para redefinir sua senha."
+            )
+
+        except Error as erro_banco:
+
+            print("Erro na recuperação de senha:", erro_banco)
+
+            if conexao is not None and conexao.is_connected():
+                conexao.rollback()
+
+            erro = "Não foi possível processar a solicitação agora."
+
+        finally:
+
+            if cursor is not None:
+                cursor.close()
+
+            if conexao is not None and conexao.is_connected():
+                conexao.close()
+
+    return render_template(
+        "recuperar_senha.html",
+        erro=erro,
+        mensagem=mensagem
+    )
+
+
+
+@app.route("/redefinir-senha/<token>", methods=["GET", "POST"])
+def redefinir_senha(token):
+
+    erro = None
+    sucesso = False
+
+    token_hash = hashlib.sha256(
+        token.encode("utf-8")
+    ).hexdigest()
+
+    if request.method == "POST":
+
+        if not validar_token_csrf():
+            erro = "Formulário expirado. Atualize a página."
+            return render_template(
+                "redefinir_senha.html",
+                token=token,
+                erro=erro
+            ), 400
+
+        nova_senha = request.form.get("nova_senha", "")
+        confirmar_senha = request.form.get("confirmar_senha", "")
+
+        if len(nova_senha) < 8 or len(nova_senha) > 128:
+            erro = "A senha deve ter entre 8 e 128 caracteres."
+
+        elif nova_senha != confirmar_senha:
+            erro = "As senhas informadas não são iguais."
+
+        else:
+
+            conexao = None
+            cursor = None
+
+            try:
+
+                conexao = conectar()
+                cursor = conexao.cursor(dictionary=True)
+
+                cursor.execute("""
+                    SELECT
+                        t.usuario_id,
+                        u.ativo
+                    FROM tokens_recuperacao_senha t
+                    INNER JOIN usuarios u
+                        ON u.id = t.usuario_id
+                    WHERE t.token_hash = %s
+                      AND t.usado_em IS NULL
+                      AND t.expira_em > UTC_TIMESTAMP()
+                      AND u.ativo = 1
+                    LIMIT 1
+                    FOR UPDATE
+                """, (token_hash,))
+
+                registro = cursor.fetchone()
+
+                if registro is None:
+                    raise ValueError(
+                        "Link inválido, expirado ou já utilizado. "
+                        "Solicite uma nova recuperação."
+                    )
+
+                senha_hash = generate_password_hash(nova_senha)
+
+                cursor.execute("""
+                    UPDATE usuarios
+                    SET senha_hash = %s
+                    WHERE id = %s AND ativo = 1
+                """, (senha_hash, registro["usuario_id"]))
+
+                if cursor.rowcount != 1:
+                    raise ValueError(
+                        "Não foi possível atualizar a senha."
+                    )
+
+                cursor.execute("""
+                    UPDATE tokens_recuperacao_senha
+                    SET usado_em = UTC_TIMESTAMP()
+                    WHERE usuario_id = %s
+                      AND usado_em IS NULL
+                """, (registro["usuario_id"],))
+
+                conexao.commit()
+                session.clear()
+                sucesso = True
+
+            except ValueError as erro_validacao:
+
+                if conexao is not None and conexao.is_connected():
+                    conexao.rollback()
+
+                erro = str(erro_validacao)
+
+            except Error as erro_banco:
+
+                print("Erro ao redefinir senha:", erro_banco)
+
+                if conexao is not None and conexao.is_connected():
+                    conexao.rollback()
+
+                erro = "Não foi possível redefinir a senha agora."
+
+            finally:
+
+                if cursor is not None:
+                    cursor.close()
+
+                if conexao is not None and conexao.is_connected():
+                    conexao.close()
+
+    else:
+
+        conexao = None
+        cursor = None
+
+        try:
+
+            conexao = conectar()
+            cursor = conexao.cursor()
+
+            cursor.execute("""
+                SELECT id
+                FROM tokens_recuperacao_senha
+                WHERE token_hash = %s
+                  AND usado_em IS NULL
+                  AND expira_em > UTC_TIMESTAMP()
+                LIMIT 1
+            """, (token_hash,))
+
+            if cursor.fetchone() is None:
+                erro = (
+                    "Link inválido, expirado ou já utilizado. "
+                    "Solicite uma nova recuperação."
+                )
+
+        except Error as erro_banco:
+
+            print("Erro ao validar token:", erro_banco)
+            erro = "Não foi possível validar o link agora."
+
+        finally:
+
+            if cursor is not None:
+                cursor.close()
+
+            if conexao is not None and conexao.is_connected():
+                conexao.close()
+
+    return render_template(
+        "redefinir_senha.html",
+        token=token,
+        erro=erro,
+        sucesso=sucesso
+    )
+
+
+
+@app.route("/voltar-ao-login", methods=["GET"])
+def limpar_sessao_e_voltar_login():
+
+    session.clear()
+
+    return redirect(url_for("login_usuario"))
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login_usuario():
 
@@ -589,6 +945,9 @@ def exigir_autenticacao():
     rotas_publicas = [
         "login_usuario",
         "cadastro_usuario",
+        "solicitar_redefinicao_senha",
+        "redefinir_senha",
+        "limpar_sessao_e_voltar_login",
         "static"
     ]
 
