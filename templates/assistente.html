@@ -1,0 +1,341 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Assistente Financeiro | Meu Financeiro</title>
+
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+
+    <style>
+        .assistant-panel {
+            padding: 24px;
+        }
+
+        .assistant-intro {
+            margin-bottom: 20px;
+        }
+
+        .chat-messages {
+            height: 420px;
+            overflow-y: auto;
+            padding: 20px;
+            background: #f7f9f7;
+            border-radius: 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .message {
+            max-width: 80%;
+            padding: 14px 16px;
+            border-radius: 14px;
+            line-height: 1.5;
+            white-space: pre-wrap;
+        }
+
+        .message.user {
+            align-self: flex-end;
+            background: #e2f3e7;
+        }
+
+        .message.assistant {
+            align-self: flex-start;
+            background: #ffffff;
+            border: 1px solid #e4e9e4;
+        }
+
+        .message strong {
+            display: block;
+            margin-bottom: 5px;
+        }
+
+        .message p {
+            margin: 0;
+        }
+
+        .assistant-form {
+            display: flex;
+            gap: 12px;
+            align-items: flex-end;
+            margin-top: 18px;
+        }
+
+        .assistant-form textarea {
+            flex: 1;
+            min-height: 55px;
+            padding: 14px;
+            border: 1px solid #dce3dc;
+            border-radius: 10px;
+            resize: vertical;
+            font-family: inherit;
+            font-size: 14px;
+        }
+
+        .assistant-send {
+            padding: 14px 24px;
+            border: none;
+            border-radius: 10px;
+            background: #16834a;
+            color: white;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .assistant-send:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        .assistant-note {
+            margin-top: 14px;
+            font-size: 12px;
+            color: #777;
+        }
+
+        @media (max-width: 600px) {
+            .assistant-form {
+                flex-direction: column;
+                align-items: stretch;
+            }
+
+            .assistant-form textarea {
+                width: 100%;
+                box-sizing: border-box;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="app-shell">
+
+    <aside class="sidebar">
+
+        <div class="brand">
+            <div class="brand-icon">MF</div>
+            <div>
+                <strong>MEU FINANCEIRO</strong>
+                <small>CONTROLE PESSOAL</small>
+            </div>
+        </div>
+
+        <div class="menu-title">MENU PRINCIPAL</div>
+
+        <nav class="menu">
+            <a href="/" class="menu-item">
+                <span>⌂</span> Visão geral
+            </a>
+
+            <a href="/receitas" class="menu-item">
+                <span>↗</span> Salário e receitas
+            </a>
+
+            <a href="/gastos-essenciais" class="menu-item">
+                <span>✓</span> Gastos essenciais
+            </a>
+
+            <a href="/gastos-nao-essenciais" class="menu-item">
+                <span>◇</span> Gastos não essenciais
+            </a>
+
+            <a href="/cartoes" class="menu-item">
+                <span>▣</span> Cartões de crédito
+            </a>
+
+            <a href="/orcamentos" class="menu-item">
+    <span>▤</span> Orçamentos
+</a>
+
+<a href="/metas" class="menu-item">
+    <span>◎</span> Metas financeiras
+</a>
+
+<a href="/relatorios" class="menu-item">
+    <span>▥</span> Relatórios
+</a>
+
+<a href="/assistente" class="menu-item active">
+    <span>✦</span> Assistente financeiro
+</a>
+        </nav>
+
+    </aside>
+
+    <main class="main-content">
+
+        <header class="topbar">
+            <div>
+                <div class="eyebrow">INTELIGÊNCIA FINANCEIRA</div>
+                <h1>Assistente financeiro</h1>
+                <p>Converse com a inteligência artificial sobre finanças.</p>
+            </div>
+
+            <a href="/" class="back-link">Voltar ao painel</a>
+        </header>
+
+        <section class="panel assistant-panel">
+
+            <div class="assistant-intro">
+                <h2>Como posso ajudar?</h2>
+                <p>
+                    Digite sua pergunta e receba uma resposta
+                    da inteligência artificial.
+                </p>
+            </div>
+
+            <div id="chat-messages" class="chat-messages" aria-live="polite">
+
+                <div class="message assistant">
+                    <strong>Assistente financeiro</strong>
+                    <p>
+                        Olá! Sou o assistente financeiro do Meu Financeiro.
+                        Pode fazer sua pergunta. Como posso ajudar?
+                    </p>
+                </div>
+
+            </div>
+
+            <form
+                id="assistente-form"
+                class="assistant-form"
+                action="/assistente/perguntar"
+                method="POST"
+            >
+
+                <input
+                    type="hidden"
+                    name="csrf_token"
+                    value="{{ csrf_auth_token }}"
+                >
+
+                <textarea
+                    id="pergunta"
+                    name="pergunta"
+                    placeholder="Digite sua pergunta..."
+                    maxlength="1000"
+                    required
+                ></textarea>
+
+                <button
+                    type="submit"
+                    class="assistant-send"
+                    id="botao-enviar"
+                >
+                    Enviar
+                </button>
+
+            </form>
+
+            <p class="assistant-note">
+                Nesta primeira versão, o assistente ainda não está conectado
+                aos seus lançamentos financeiros.
+            </p>
+
+        </section>
+
+    </main>
+
+</div>
+
+<script>
+    const formulario = document.getElementById("assistente-form");
+    const campoPergunta = document.getElementById("pergunta");
+    const mensagens = document.getElementById("chat-messages");
+    const botaoEnviar = document.getElementById("botao-enviar");
+
+    // Cria uma mensagem no histórico da conversa
+    function criarMensagem(tipo, texto) {
+
+        const mensagem = document.createElement("div");
+        mensagem.className = `message ${tipo}`;
+
+        const autor = document.createElement("strong");
+
+        autor.textContent = tipo === "user"
+            ? "Você"
+            : "Assistente financeiro";
+
+        const conteudo = document.createElement("p");
+        conteudo.textContent = texto;
+
+        mensagem.appendChild(autor);
+        mensagem.appendChild(conteudo);
+
+        mensagens.appendChild(mensagem);
+
+        mensagens.scrollTop = mensagens.scrollHeight;
+
+        return conteudo;
+    }
+
+    // Envia a pergunta sem recarregar a página
+    formulario.addEventListener("submit", async function(event) {
+
+        event.preventDefault();
+
+        const pergunta = campoPergunta.value.trim();
+
+        if (!pergunta) {
+            return;
+        }
+
+        criarMensagem("user", pergunta);
+
+        const dadosFormulario = new FormData(formulario);
+
+        campoPergunta.value = "";
+        botaoEnviar.disabled = true;
+        botaoEnviar.textContent = "Aguarde...";
+
+        const campoResposta = criarMensagem(
+            "assistant",
+            "Estou preparando sua resposta..."
+        );
+
+        try {
+
+            const resposta = await fetch(formulario.action, {
+                method: "POST",
+                body: dadosFormulario
+            });
+
+            let dados;
+
+            try {
+                dados = await resposta.json();
+            } catch {
+                throw new Error(
+                    "O servidor retornou uma resposta inesperada. Atualize a página."
+                );
+            }
+
+            if (!resposta.ok) {
+                throw new Error(
+                    dados.erro || "Não foi possível enviar sua pergunta."
+                );
+            }
+
+            campoResposta.textContent = dados.resposta;
+
+        } catch (erro) {
+
+            campoResposta.textContent =
+                erro.message || "Ocorreu um erro. Tente novamente.";
+
+        } finally {
+
+            botaoEnviar.disabled = false;
+            botaoEnviar.textContent = "Enviar";
+            campoPergunta.focus();
+
+        }
+
+    });
+</script>
+
+</body>
+</html>

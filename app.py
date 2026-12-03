@@ -10,10 +10,13 @@ from flask import (
     url_for,
     send_file,
     session,
-    flash
+    flash,
+    jsonify
 )
 
 from database import conectar
+
+from assistente_ia import gerar_resposta
 
 from excel_export import gerar_planilha_financeira
 
@@ -297,6 +300,224 @@ def calcular_datas_fatura(
     mes_referencia = vencimento.replace(day=1)
 
     return data_fechamento, vencimento, mes_referencia
+
+
+# =====================================
+# CONSULTAR DADOS FINANCEIROS PARA A IA
+# =====================================
+
+def obter_contexto_financeiro(usuario_id):
+
+    # Identifica o mês atual
+    hoje = date.today()
+    inicio_mes = hoje.replace(day=1)
+
+    if hoje.month == 12:
+        proximo_mes = date(hoje.year + 1, 1, 1)
+    else:
+        proximo_mes = date(hoje.year, hoje.month + 1, 1)
+
+    meses = [
+        "Janeiro", "Fevereiro", "Março",
+        "Abril", "Maio", "Junho",
+        "Julho", "Agosto", "Setembro",
+        "Outubro", "Novembro", "Dezembro"
+    ]
+
+    mes_atual = f"{meses[hoje.month - 1]} de {hoje.year}"
+
+    conexao = None
+    cursor = None
+
+    try:
+
+        # Conecta ao banco de dados
+        conexao = conectar()
+        cursor = conexao.cursor(dictionary=True)
+
+        # Consulta as receitas do usuário no mês
+        cursor.execute("""
+            SELECT COALESCE(SUM(valor), 0) AS total
+            FROM receitas
+            WHERE data_recebimento >= %s
+              AND data_recebimento < %s
+              AND usuario_id = %s
+        """, (inicio_mes, proximo_mes, usuario_id))
+
+        resultado_receitas = cursor.fetchone()
+
+        receitas_total = Decimal(
+            str(resultado_receitas["total"] or 0)
+        )
+
+        # Consulta despesas diretas e parcelas de cartão
+        cursor.execute("""
+            SELECT
+                c.tipo,
+                c.nome AS categoria,
+                COALESCE(SUM(m.valor), 0) AS total
+            FROM (
+                SELECT d.categoria_id, d.valor
+                FROM despesas d
+                WHERE d.data_despesa >= %s
+                  AND d.data_despesa < %s
+                  AND d.usuario_id = %s
+
+                UNION ALL
+
+                SELECT cc.categoria_id, pc.valor
+                FROM parcelas_cartao pc
+                INNER JOIN faturas f
+                    ON f.id = pc.fatura_id
+                INNER JOIN compras_cartao cc
+                    ON cc.id = pc.compra_id
+                WHERE f.mes_referencia >= %s
+                  AND f.mes_referencia < %s
+                  AND pc.usuario_id = %s
+                  AND f.usuario_id = %s
+                  AND cc.usuario_id = %s
+            ) AS m
+            INNER JOIN categorias c
+                ON c.id = m.categoria_id
+            GROUP BY c.tipo, c.nome
+            ORDER BY c.tipo, c.nome
+        """, (
+            inicio_mes, proximo_mes, usuario_id,
+            inicio_mes, proximo_mes,
+            usuario_id, usuario_id, usuario_id
+        ))
+
+        categorias = cursor.fetchall()
+
+        # Separa os gastos essenciais e não essenciais
+        essenciais = Decimal("0.00")
+        nao_essenciais = Decimal("0.00")
+        despesas_por_categoria = []
+
+        for categoria in categorias:
+
+            total = Decimal(
+                str(categoria["total"] or 0)
+            )
+
+            if categoria["tipo"] == "ESSENCIAL":
+                essenciais += total
+                tipo_label = "Essencial"
+
+            elif categoria["tipo"] == "NAO_ESSENCIAL":
+                nao_essenciais += total
+                tipo_label = "Não essencial"
+
+            else:
+                tipo_label = categoria["tipo"]
+
+            despesas_por_categoria.append({
+                "categoria": categoria["categoria"],
+                "tipo": tipo_label,
+                "valor": str(total)
+            })
+
+        # Calcula os totais do mês
+        despesas_total = essenciais + nao_essenciais
+        saldo = receitas_total - despesas_total
+
+        # Prepara os dados que serão enviados à IA
+        contexto = {
+            "mes_referencia": mes_atual,
+            "data_atualizacao": hoje.strftime("%d/%m/%Y"),
+            "moeda": "Real brasileiro (BRL)",
+
+            "receitas_total": str(receitas_total),
+            "despesas_essenciais": str(essenciais),
+            "despesas_nao_essenciais": str(nao_essenciais),
+            "despesas_total": str(despesas_total),
+            "saldo": str(saldo),
+
+            "despesas_por_categoria": despesas_por_categoria
+        }
+
+        return contexto
+
+    finally:
+
+        # Fecha os recursos utilizados
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None and conexao.is_connected():
+            conexao.close()
+
+
+# =====================================
+# ASSISTENTE FINANCEIRO COM IA
+# =====================================
+
+# =====================================
+# PÁGINA DO ASSISTENTE FINANCEIRO
+# =====================================
+
+@app.route("/assistente", methods=["GET"])
+def pagina_assistente():
+
+    return render_template("assistente.html")
+
+
+@app.route("/assistente/perguntar", methods=["POST"])
+def perguntar_assistente():
+
+    # Recebe a pergunta enviada pelo navegador
+    pergunta = request.form.get("pergunta", "").strip()
+
+    # Verifica se a pergunta foi preenchida
+    if not pergunta:
+        return jsonify({
+            "erro": "Digite uma pergunta."
+        }), 400
+
+    # Limita o tamanho da pergunta
+    if len(pergunta) > 1000:
+        return jsonify({
+            "erro": "A pergunta deve ter no máximo 1.000 caracteres."
+        }), 400
+
+    try:
+
+        # Identifica o usuário autenticado na sessão
+        usuario_id = session.get("usuario_id")
+
+        if not usuario_id:
+            return jsonify({
+                "erro": "Sua sessão expirou. Faça login novamente."
+            }), 401
+
+        # Busca os dados financeiros somente desse usuário
+        contexto_financeiro = obter_contexto_financeiro(usuario_id)
+
+        # Envia a pergunta e os dados financeiros para a IA
+        resposta = gerar_resposta(
+            pergunta,
+            contexto_financeiro
+        )
+
+        # Devolve a resposta ao navegador
+        return jsonify({
+            "resposta": resposta
+        })
+
+    except Exception as erro:
+
+        # Registra o tipo do erro para diagnóstico
+        print(
+            "Erro no assistente financeiro:",
+            type(erro).__name__
+        )
+
+        return jsonify({
+            "erro": (
+                "Não foi possível obter uma resposta agora. "
+                "Tente novamente."
+            )
+        }), 500
 
 
 
