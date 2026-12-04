@@ -23,7 +23,12 @@ body {
 
 .sidebar {
     width: 250px;
+    height: 100vh;
     min-height: 100vh;
+    position: sticky;
+    top: 0;
+    align-self: flex-start;
+    overflow-y: auto;
     background: #172033;
     color: white;
     padding: 28px 18px;
@@ -93,6 +98,7 @@ body {
 
 .sidebar-bottom {
     margin-top: auto;
+    flex-shrink: 0;
     background: #243047;
     border-radius: 12px;
     padding: 16px;
@@ -412,12 +418,15 @@ footer {
     }
 
     .sidebar {
-        width: 100%;
-        min-height: auto;
+    width: 100%;
+    height: auto;
+    min-height: auto;
+    position: static;
+    overflow: visible;
     }
 
     .sidebar-bottom {
-        display: none;
+    display: block;
     }
 
     .main-content {
