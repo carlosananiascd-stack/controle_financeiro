@@ -47,13 +47,18 @@
             border: 1px solid #e4e9e4;
         }
 
-        .message strong {
+        .message > strong {
             display: block;
             margin-bottom: 5px;
         }
 
         .message p {
             margin: 0;
+        }
+
+        .message p strong {
+            display: inline;
+            margin-bottom: 0;
         }
 
         .assistant-form {
@@ -255,6 +260,108 @@
     const mensagens = document.getElementById("chat-messages");
     const botaoEnviar = document.getElementById("botao-enviar");
 
+
+// Formata trechos em negrito e itálico com segurança
+
+function adicionarTextoFormatado(destino, texto) {
+
+    const partes = String(texto).split(
+        /(\*\*[\s\S]+?\*\*|__[\s\S]+?__)/
+    );
+
+    partes.forEach(parte => {
+
+        if (
+            (parte.startsWith("**") && parte.endsWith("**")) ||
+            (parte.startsWith("__") && parte.endsWith("__"))
+        ) {
+
+            const negrito = document.createElement("strong");
+
+            negrito.textContent = parte.slice(2, -2);
+
+            destino.appendChild(negrito);
+
+        } else if (parte) {
+
+            destino.appendChild(
+                document.createTextNode(parte)
+            );
+
+        }
+    });
+}
+
+
+
+// Interpreta a formatação Markdown da resposta da IA
+
+function renderizarResposta(elemento, texto) {
+
+    elemento.replaceChildren();
+
+    // Normaliza as quebras de linha e remove barras invertidas
+    const textoNormalizado = String(texto || "")
+        .replace(/\r\n?/g, "\n")
+        .replace(/\\n/g, "\n")
+        .replace(/\\/g, "");
+
+    const linhas = textoNormalizado.split("\n");
+
+    linhas.forEach((linha, indice) => {
+
+        const conteudo = linha.trim();
+
+        if (conteudo) {
+
+            const titulo = conteudo.match(/^#{1,3}\s+(.+)$/);
+
+            const itemLista = conteudo.match(/^[-*+•]\s+(.+)$/);
+
+            const itemNumerado = conteudo.match(/^(\d+)[.)]\s+(.+)$/);
+
+            if (titulo) {
+
+                const destaque = document.createElement("strong");
+
+                adicionarTextoFormatado(destaque, titulo[1]);
+
+                elemento.appendChild(destaque);
+
+            } else if (itemLista) {
+
+                elemento.appendChild(
+                    document.createTextNode("• ")
+                );
+
+                adicionarTextoFormatado(elemento, itemLista[1]);
+
+            } else if (itemNumerado) {
+
+                elemento.appendChild(
+                    document.createTextNode(itemNumerado[1] + ". ")
+                );
+
+                adicionarTextoFormatado(elemento, itemNumerado[2]);
+
+            } else {
+
+                adicionarTextoFormatado(elemento, conteudo);
+
+            }
+        }
+
+        if (indice < linhas.length - 1) {
+
+            elemento.appendChild(
+                document.createElement("br")
+            );
+        }
+    });
+}
+
+
+
     // Cria uma mensagem no histórico da conversa
     function criarMensagem(tipo, texto) {
 
@@ -327,7 +434,7 @@
                 );
             }
 
-            campoResposta.textContent = dados.resposta;
+        renderizarResposta(campoResposta, dados.resposta);
 
         } catch (erro) {
 
