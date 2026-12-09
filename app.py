@@ -306,6 +306,210 @@ def calcular_datas_fatura(
 # CONSULTAR DADOS FINANCEIROS PARA A IA
 # =====================================
 
+
+def obter_historico_mensal(cursor, usuario_id, hoje):
+
+    meses = [
+        "Janeiro", "Fevereiro", "Março",
+        "Abril", "Maio", "Junho",
+        "Julho", "Agosto", "Setembro",
+        "Outubro", "Novembro", "Dezembro"
+    ]
+
+    # Calcula o início dos seis meses de consulta
+    mes_inicio = hoje.month - 5
+    ano_inicio = hoje.year
+
+    if mes_inicio <= 0:
+        mes_inicio += 12
+        ano_inicio -= 1
+
+    inicio_periodo = date(ano_inicio, mes_inicio, 1)
+
+    if hoje.month == 12:
+        fim_periodo = date(hoje.year + 1, 1, 1)
+    else:
+        fim_periodo = date(hoje.year, hoje.month + 1, 1)
+
+    # Cria a estrutura dos seis meses
+    historico = {}
+    data_mes = inicio_periodo
+
+    while data_mes < fim_periodo:
+
+        chave = (data_mes.year, data_mes.month)
+
+        historico[chave] = {
+            "ano": data_mes.year,
+            "mes": data_mes.month,
+            "mes_referencia": (
+                f"{meses[data_mes.month - 1]} de {data_mes.year}"
+            ),
+            "situacao": (
+                "Em andamento"
+                if chave == (hoje.year, hoje.month)
+                else "Encerrado"
+            ),
+            "receitas_total": Decimal("0.00"),
+            "despesas_essenciais": Decimal("0.00"),
+            "despesas_nao_essenciais": Decimal("0.00"),
+            "despesas_total": Decimal("0.00"),
+            "saldo": Decimal("0.00"),
+            "despesas_por_categoria": []
+        }
+
+        if data_mes.month == 12:
+            data_mes = date(data_mes.year + 1, 1, 1)
+        else:
+            data_mes = date(
+                data_mes.year,
+                data_mes.month + 1,
+                1
+            )
+
+    # Consulta as receitas de cada mês
+    cursor.execute("""
+        SELECT
+            YEAR(data_recebimento) AS ano,
+            MONTH(data_recebimento) AS mes,
+            COALESCE(SUM(valor), 0) AS total
+        FROM receitas
+        WHERE data_recebimento >= %s
+          AND data_recebimento < %s
+          AND usuario_id = %s
+        GROUP BY
+            YEAR(data_recebimento),
+            MONTH(data_recebimento)
+        ORDER BY ano, mes
+    """, (
+        inicio_periodo,
+        fim_periodo,
+        usuario_id
+    ))
+
+    receitas = cursor.fetchall()
+
+    for registro in receitas:
+
+        chave = (registro["ano"], registro["mes"])
+
+        if chave in historico:
+            historico[chave]["receitas_total"] = Decimal(
+                str(registro["total"] or 0)
+            )
+
+    # Consulta despesas diretas e parcelas de cartão
+    cursor.execute("""
+        SELECT
+            YEAR(m.data_referencia) AS ano,
+            MONTH(m.data_referencia) AS mes,
+            c.tipo,
+            c.nome AS categoria,
+            COALESCE(SUM(m.valor), 0) AS total
+        FROM (
+            SELECT
+                d.categoria_id,
+                d.valor,
+                d.data_despesa AS data_referencia
+            FROM despesas d
+            WHERE d.data_despesa >= %s
+              AND d.data_despesa < %s
+              AND d.usuario_id = %s
+
+            UNION ALL
+
+            SELECT
+                cc.categoria_id,
+                pc.valor,
+                f.mes_referencia AS data_referencia
+            FROM parcelas_cartao pc
+            INNER JOIN faturas f
+                ON f.id = pc.fatura_id
+            INNER JOIN compras_cartao cc
+                ON cc.id = pc.compra_id
+            WHERE f.mes_referencia >= %s
+              AND f.mes_referencia < %s
+              AND pc.usuario_id = %s
+              AND f.usuario_id = %s
+              AND cc.usuario_id = %s
+        ) AS m
+        INNER JOIN categorias c
+            ON c.id = m.categoria_id
+        GROUP BY
+            YEAR(m.data_referencia),
+            MONTH(m.data_referencia),
+            c.tipo,
+            c.nome
+        ORDER BY ano, mes, c.tipo, c.nome
+    """, (
+        inicio_periodo,
+        fim_periodo,
+        usuario_id,
+        inicio_periodo,
+        fim_periodo,
+        usuario_id,
+        usuario_id,
+        usuario_id
+    ))
+
+    despesas = cursor.fetchall()
+
+    for registro in despesas:
+
+        chave = (registro["ano"], registro["mes"])
+
+        if chave not in historico:
+            continue
+
+        total = Decimal(str(registro["total"] or 0))
+
+        if registro["tipo"] == "ESSENCIAL":
+            historico[chave]["despesas_essenciais"] += total
+            tipo_label = "Essencial"
+
+        elif registro["tipo"] == "NAO_ESSENCIAL":
+            historico[chave]["despesas_nao_essenciais"] += total
+            tipo_label = "Não essencial"
+
+        else:
+            tipo_label = registro["tipo"]
+
+        historico[chave]["despesas_por_categoria"].append({
+            "categoria": registro["categoria"],
+            "tipo": tipo_label,
+            "valor": str(total)
+        })
+
+    # Calcula os totais e prepara os dados para a IA
+    resultado = []
+
+    for dados in historico.values():
+
+        dados["despesas_total"] = (
+            dados["despesas_essenciais"]
+            + dados["despesas_nao_essenciais"]
+        )
+
+        dados["saldo"] = (
+            dados["receitas_total"]
+            - dados["despesas_total"]
+        )
+
+        dados["receitas_total"] = str(dados["receitas_total"])
+        dados["despesas_essenciais"] = str(
+            dados["despesas_essenciais"]
+        )
+        dados["despesas_nao_essenciais"] = str(
+            dados["despesas_nao_essenciais"]
+        )
+        dados["despesas_total"] = str(dados["despesas_total"])
+        dados["saldo"] = str(dados["saldo"])
+
+        resultado.append(dados)
+
+    return resultado
+
+
 def obter_contexto_financeiro(usuario_id):
 
     # Identifica o mês atual
@@ -335,108 +539,48 @@ def obter_contexto_financeiro(usuario_id):
         conexao = conectar()
         cursor = conexao.cursor(dictionary=True)
 
-        # Consulta as receitas do usuário no mês
-        cursor.execute("""
-            SELECT COALESCE(SUM(valor), 0) AS total
-            FROM receitas
-            WHERE data_recebimento >= %s
-              AND data_recebimento < %s
-              AND usuario_id = %s
-        """, (inicio_mes, proximo_mes, usuario_id))
-
-        resultado_receitas = cursor.fetchone()
-
-        receitas_total = Decimal(
-            str(resultado_receitas["total"] or 0)
+        # Busca o histórico financeiro dos últimos seis meses
+        historico_mensal = obter_historico_mensal(
+            cursor,
+            usuario_id,
+            hoje
+        )
+        
+       
+        # Localiza o mês atual dentro do histórico
+        dados_mes_atual = next(
+            (
+                mes for mes in historico_mensal
+                if mes["ano"] == hoje.year
+                and mes["mes"] == hoje.month
+            ),
+            None
         )
 
-        # Consulta despesas diretas e parcelas de cartão
-        cursor.execute("""
-            SELECT
-                c.tipo,
-                c.nome AS categoria,
-                COALESCE(SUM(m.valor), 0) AS total
-            FROM (
-                SELECT d.categoria_id, d.valor
-                FROM despesas d
-                WHERE d.data_despesa >= %s
-                  AND d.data_despesa < %s
-                  AND d.usuario_id = %s
-
-                UNION ALL
-
-                SELECT cc.categoria_id, pc.valor
-                FROM parcelas_cartao pc
-                INNER JOIN faturas f
-                    ON f.id = pc.fatura_id
-                INNER JOIN compras_cartao cc
-                    ON cc.id = pc.compra_id
-                WHERE f.mes_referencia >= %s
-                  AND f.mes_referencia < %s
-                  AND pc.usuario_id = %s
-                  AND f.usuario_id = %s
-                  AND cc.usuario_id = %s
-            ) AS m
-            INNER JOIN categorias c
-                ON c.id = m.categoria_id
-            GROUP BY c.tipo, c.nome
-            ORDER BY c.tipo, c.nome
-        """, (
-            inicio_mes, proximo_mes, usuario_id,
-            inicio_mes, proximo_mes,
-            usuario_id, usuario_id, usuario_id
-        ))
-
-        categorias = cursor.fetchall()
-
-        # Separa os gastos essenciais e não essenciais
-        essenciais = Decimal("0.00")
-        nao_essenciais = Decimal("0.00")
-        despesas_por_categoria = []
-
-        for categoria in categorias:
-
-            total = Decimal(
-                str(categoria["total"] or 0)
+        # Verifica se o mês atual foi encontrado
+        if dados_mes_atual is None:
+            raise RuntimeError(
+                "O mês atual não foi encontrado no histórico financeiro."
             )
-
-            if categoria["tipo"] == "ESSENCIAL":
-                essenciais += total
-                tipo_label = "Essencial"
-
-            elif categoria["tipo"] == "NAO_ESSENCIAL":
-                nao_essenciais += total
-                tipo_label = "Não essencial"
-
-            else:
-                tipo_label = categoria["tipo"]
-
-            despesas_por_categoria.append({
-                "categoria": categoria["categoria"],
-                "tipo": tipo_label,
-                "valor": str(total)
-            })
-
-        # Calcula os totais do mês
-        despesas_total = essenciais + nao_essenciais
-        saldo = receitas_total - despesas_total
 
         # Prepara os dados que serão enviados à IA
         contexto = {
-            "mes_referencia": mes_atual,
+            "mes_referencia": dados_mes_atual["mes_referencia"],
+            "historico_mensal": historico_mensal,
             "data_atualizacao": hoje.strftime("%d/%m/%Y"),
             "moeda": "Real brasileiro (BRL)",
 
-            "receitas_total": str(receitas_total),
-            "despesas_essenciais": str(essenciais),
-            "despesas_nao_essenciais": str(nao_essenciais),
-            "despesas_total": str(despesas_total),
-            "saldo": str(saldo),
+            "receitas_total": dados_mes_atual["receitas_total"],
+            "despesas_essenciais": dados_mes_atual["despesas_essenciais"],
+            "despesas_nao_essenciais": dados_mes_atual["despesas_nao_essenciais"],
+            "despesas_total": dados_mes_atual["despesas_total"],
+            "saldo": dados_mes_atual["saldo"],
 
-            "despesas_por_categoria": despesas_por_categoria
+            "despesas_por_categoria": dados_mes_atual["despesas_por_categoria"]
         }
 
         return contexto
+
 
     finally:
 
