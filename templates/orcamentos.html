@@ -622,9 +622,13 @@
 
                                 <strong class="budget-status {{ orcamento.classe_progresso }}">
 
-                                    {% if orcamento.percentual_utilizado >= 100 %}
+                                    {% if orcamento.percentual_utilizado > 100 %}
 
                                         Limite ultrapassado
+
+                                    {% elif orcamento.percentual_utilizado >= 100 %}
+
+                                        Limite atingido
 
                                     {% elif orcamento.percentual_utilizado >= 80 %}
 

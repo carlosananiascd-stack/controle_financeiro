@@ -1543,7 +1543,7 @@ def inicio():
                     "categoria": orcamento["categoria"],
                     "titulo": titulo_alerta,
                     "mensagem": mensagem_alerta,
-                    "classe": "excedido"
+                    "classe": "excedido" if gasto > valor else "atencao"
                 })
             elif percentual >= Decimal("80"):
                 alertas_orcamento.append({
@@ -4721,7 +4721,7 @@ def gerenciar_orcamentos():
             orcamento["percentual_formatado"] = f"{percentual:.1f}".replace(".", ",")
             orcamento["largura_barra"] = min(float(percentual), 100.0)
 
-            if percentual >= Decimal("100"):
+            if percentual > Decimal("100"):
                 orcamento["classe_progresso"] = "excedido"
             elif percentual >= Decimal("80"):
                 orcamento["classe_progresso"] = "atencao"
