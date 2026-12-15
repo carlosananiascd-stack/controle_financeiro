@@ -4556,25 +4556,138 @@ def gerenciar_orcamentos():
     erro = None
     if request.args.get("salvo") == "1":
         mensagem = "Orçamento salvo com sucesso!"
+    elif request.args.get("atualizado") == "1":
+        mensagem = "Orçamento atualizado com sucesso!"
+    elif request.args.get("excluido") == "1":
+        mensagem = "Orçamento excluído com sucesso!"
 
     # Grava orçamento sempre associado à conta autenticada.
+    
     if request.method == "POST":
         conexao = None
         cursor = None
+
         try:
-            categoria_id = request.form.get("categoria_id", type=int)
-            valor_texto = request.form.get("valor_orcado", "").strip()
+            acao = request.form.get("acao", "salvar")
+
+            if acao not in ("salvar", "editar", "excluir"):
+                raise ValueError("Operação inválida.")
+
+            conexao = conectar()
+            cursor = conexao.cursor(dictionary=True)
+
+            # EDIÇÃO E EXCLUSÃO DE ORÇAMENTOS
+            if acao in ("editar", "excluir"):
+                orcamento_id = request.form.get(
+                    "orcamento_id", type=int
+                )
+
+                if not orcamento_id:
+                    raise ValueError("Orçamento não informado.")
+
+                # Confere se o orçamento pertence ao usuário
+                # e ao mês selecionado.
+                cursor.execute("""
+                    SELECT id
+                    FROM orcamentos_categoria
+                    WHERE id = %s
+                      AND usuario_id = %s
+                      AND mes_referencia = %s
+                    FOR UPDATE
+                """, (
+                    orcamento_id,
+                    usuario_id,
+                    inicio_mes
+                ))
+
+                if cursor.fetchone() is None:
+                    raise ValueError(
+                        "Orçamento não encontrado ou não disponível."
+                    )
+
+                # EXCLUIR ORÇAMENTO
+                if acao == "excluir":
+                    cursor.execute("""
+                        DELETE FROM orcamentos_categoria
+                        WHERE id = %s
+                          AND usuario_id = %s
+                          AND mes_referencia = %s
+                    """, (
+                        orcamento_id,
+                        usuario_id,
+                        inicio_mes
+                    ))
+
+                    conexao.commit()
+
+                    return redirect(url_for(
+                        "gerenciar_orcamentos",
+                        mes=mes_selecionado,
+                        ano=ano_selecionado,
+                        excluido="1"
+                    ))
+
+                # EDITAR ORÇAMENTO
+                valor_texto = request.form.get(
+                    "valor_orcado", ""
+                ).strip()
+
+                if not valor_texto:
+                    raise ValueError(
+                        "Informe o novo valor do orçamento."
+                    )
+
+                valor = converter_valor(valor_texto)
+
+                if valor <= Decimal("0.00"):
+                    raise ValueError(
+                        "O orçamento precisa ser maior que zero."
+                    )
+
+                cursor.execute("""
+                    UPDATE orcamentos_categoria
+                    SET valor_orcado = %s
+                    WHERE id = %s
+                      AND usuario_id = %s
+                      AND mes_referencia = %s
+                """, (
+                    valor,
+                    orcamento_id,
+                    usuario_id,
+                    inicio_mes
+                ))
+
+                conexao.commit()
+
+                return redirect(url_for(
+                    "gerenciar_orcamentos",
+                    mes=mes_selecionado,
+                    ano=ano_selecionado,
+                    atualizado="1"
+                ))
+
+            # CADASTRAR NOVO ORÇAMENTO
+            categoria_id = request.form.get(
+                "categoria_id", type=int
+            )
+
+            valor_texto = request.form.get(
+                "valor_orcado", ""
+            ).strip()
+
             if not categoria_id:
                 raise ValueError("Selecione uma categoria.")
+
             if not valor_texto:
                 raise ValueError("Informe o valor do orçamento.")
 
             valor = converter_valor(valor_texto)
-            if valor <= Decimal("0.00"):
-                raise ValueError("O orçamento precisa ser maior que zero.")
 
-            conexao = conectar()
-            cursor = conexao.cursor(dictionary=True)
+            if valor <= Decimal("0.00"):
+                raise ValueError(
+                    "O orçamento precisa ser maior que zero."
+                )
+
             cursor.execute("""
                 SELECT id
                 FROM categorias
@@ -4582,10 +4695,12 @@ def gerenciar_orcamentos():
                   AND ativa = TRUE
                   AND tipo IN ('ESSENCIAL', 'NAO_ESSENCIAL')
             """, (categoria_id,))
-            if cursor.fetchone() is None:
-                raise ValueError("A categoria selecionada não está disponível.")
 
-            # O índice único inclui usuário, categoria e mês.
+            if cursor.fetchone() is None:
+                raise ValueError(
+                    "A categoria selecionada não está disponível."
+                )
+
             cursor.execute("""
                 INSERT INTO orcamentos_categoria (
                     usuario_id,
@@ -4603,7 +4718,9 @@ def gerenciar_orcamentos():
                 valor,
                 valor
             ))
+
             conexao.commit()
+
             return redirect(url_for(
                 "gerenciar_orcamentos",
                 mes=mes_selecionado,
@@ -4613,18 +4730,27 @@ def gerenciar_orcamentos():
 
         except (InvalidOperation, ValueError) as erro_validacao:
             erro = str(erro_validacao)
+
             if conexao is not None and conexao.is_connected():
                 conexao.rollback()
+
         except Error as erro_banco:
-            print("Erro ao salvar orçamento:", erro_banco)
-            erro = "Não foi possível salvar o orçamento. Verifique o banco de dados."
+            print("Erro ao gerenciar orçamento:", erro_banco)
+            erro = (
+                "Não foi possível realizar a operação. "
+                "Verifique o banco de dados."
+            )
+
             if conexao is not None and conexao.is_connected():
                 conexao.rollback()
+
         finally:
             if cursor is not None:
                 cursor.close()
+
             if conexao is not None and conexao.is_connected():
                 conexao.close()
+
 
     categorias = []
     orcamentos = []
