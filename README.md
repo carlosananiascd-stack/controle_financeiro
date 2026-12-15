@@ -58,6 +58,9 @@ O sistema está sendo desenvolvido de forma incremental, priorizando segurança,
 - Barras de progresso.
 - Alertas de utilização em 80%, 100% e acima de 100%.
 - Separação entre gastos essenciais e não essenciais.
+- Edição de orçamentos cadastrados.
+- Exclusão individual de orçamentos com confirmação.
+- Preservação das despesas, receitas e compras no cartão ao excluir um orçamento.
 
 ### 🎯 Metas financeiras
 - Área de gerenciamento de metas.
