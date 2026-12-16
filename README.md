@@ -246,13 +246,20 @@ Cada implementação deve seguir este fluxo:
 - Evoluir o assistente financeiro.
 
 ### Versão para iPhone
-- Adaptar as telas para dispositivos móveis.
-- Transformar o sistema em PWA.
-- Criar ícones e identidade visual para instalação na tela inicial.
-- Configurar servidor de produção.
-- Implementar acesso remoto privado utilizando Tailscale.
+
+**Implementado:**
+- Manifesto PWA.
+- Ícones próprios de 192x192 e 512x512.
+- Identidade visual verde do Meu Financeiro.
+- Abertura em formato de aplicativo.
+- Configuração de inicialização direcionada à tela de login.
+- Teste de instalação e utilização no iPhone.
+
+**Próximas etapas:**
 - Configurar HTTPS.
-- Testar o acesso via Wi-Fi e internet móvel.
+- Implementar acesso remoto privado utilizando Tailscale.
+- Permitir utilização pela internet móvel.
+- Configurar servidor para execução contínua.
 
 ### Segurança e manutenção
 - Automatizar backups.
