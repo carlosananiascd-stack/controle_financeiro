@@ -2,15 +2,41 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 
+
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 
     <title>Meu Financeiro</title>
 
+    <!-- IDENTIDADE DO APLICATIVO -->
+    <meta name="theme-color" content="#16A36A">
+
+    <meta name="application-name" content="Meu Financeiro">
+
+    <!-- CONFIGURAÇÕES PARA IPHONE -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+
+    <meta name="apple-mobile-web-app-title"
+          content="Meu Financeiro">
+
+    <meta name="apple-mobile-web-app-status-bar-style"
+          content="default">
+
+    <link rel="apple-touch-icon"
+          href="{{ url_for('static', filename='img/icon-192.png') }}">
+
+    <!-- MANIFESTO PWA -->
+    <link rel="manifest"
+          href="{{ url_for('static', filename='manifest.json') }}">
+
+    <!-- ESTILOS DO SISTEMA -->
     <link rel="stylesheet"
           href="{{ url_for('static', filename='css/style.css') }}">
 </head>
+
 
 <body>
 

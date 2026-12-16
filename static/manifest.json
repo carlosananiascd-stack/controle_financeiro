@@ -1,0 +1,28 @@
+
+{
+    "id": "/",
+    "name": "Meu Financeiro",
+    "short_name": "Meu Financeiro",
+    "description": "Seu controle financeiro pessoal.",
+    "lang": "pt-BR",
+    "start_url": "/abrir-app",
+    "scope": "/",
+    "display": "standalone",
+    "orientation": "portrait",
+    "background_color": "#F4F6FA",
+    "theme_color": "#16A36A",
+    "icons": [
+        {
+            "src": "/static/img/icon-192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "any"
+        },
+        {
+            "src": "/static/img/icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "any"
+        }
+    ]
+}

@@ -1298,6 +1298,18 @@ def logout_usuario():
 
     return redirect(url_for("login_usuario"))
 
+# =====================================
+# INICIALIZAÇÃO DO APLICATIVO PWA
+# =====================================
+
+@app.route("/abrir-app", methods=["GET"])
+def abrir_aplicativo():
+
+    # Encerra qualquer sessão anterior
+    session.clear()
+
+    # Direciona para a tela de login
+    return redirect(url_for("login_usuario"))
 
 # =====================================
 # PROTEÇÃO GLOBAL DAS ROTAS
@@ -1310,6 +1322,7 @@ def exigir_autenticacao():
     rotas_publicas = [
         "login_usuario",
         "cadastro_usuario",
+        "abrir_aplicativo",
         "solicitar_redefinicao_senha",
         "redefinir_senha",
         "limpar_sessao_e_voltar_login",
