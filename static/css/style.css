@@ -1817,3 +1817,54 @@ footer {
     }
 
 }
+
+/* =====================================
+   BOTÃO SAIR - TODAS AS TELAS
+===================================== */
+
+.sidebar form {
+    display: block !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    margin: 8px 0 !important;
+    padding: 0 !important;
+    flex: 0 0 auto !important;
+    align-self: stretch !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+}
+
+.sidebar form button.menu-item {
+    display: flex !important;
+    align-items: center !important;
+
+    width: 100% !important;
+    min-height: 44px !important;
+    box-sizing: border-box !important;
+
+    padding: 13px 12px !important;
+    margin: 0 !important;
+
+    border: none !important;
+    border-radius: 9px !important;
+
+    background: transparent !important;
+    color: #FCA5A5 !important;
+
+    font-family: Arial, sans-serif !important;
+    font-size: 13px !important;
+    text-align: left !important;
+
+    visibility: visible !important;
+    opacity: 1 !important;
+    cursor: pointer !important;
+}
+
+.sidebar form button.menu-item span {
+    margin-right: 12px !important;
+}
+
+.sidebar form button.menu-item:hover {
+    background: #263047 !important;
+    color: #FFFFFF !important;
+}

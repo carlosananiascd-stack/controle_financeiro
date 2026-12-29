@@ -20,7 +20,7 @@ from assistente_ia import gerar_resposta
 
 from excel_export import gerar_planilha_financeira
 
-from datetime import date
+from datetime import date, timedelta
 
 import calendar
 
@@ -48,6 +48,10 @@ from email.message import EmailMessage
 
 app = Flask(__name__)
 
+# Atualiza automaticamente os templates HTML modificados
+app.config["TEMPLATES_AUTO_RELOAD"] = True
+app.jinja_env.auto_reload = True
+
 
 # =====================================
 # CONFIGURAÇÕES DE SEGURANÇA
@@ -63,6 +67,12 @@ app.config["SECRET_KEY"] = (
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+
+# Expiração da sessão após 5 minutos
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(minutes=5)
+
+# Renova a validade enquanto houver atividade
+app.config["SESSION_REFRESH_EACH_REQUEST"] = True
 
 # =====================================
 # PROTEÇÃO DOS FORMULÁRIOS DE AUTENTICAÇÃO
@@ -824,6 +834,10 @@ def cadastro_usuario():
 
             # Inicia a sessão do usuário
             session.clear()
+            session.permanent = True
+
+            session["usuario_id"] = usuario_id
+
 
             session["usuario_id"] = usuario_id
             session["usuario_nome"] = nome
@@ -1246,6 +1260,7 @@ def login_usuario():
 
             # Inicia uma nova sessão
             session.clear()
+            session.permanent = True
 
             session["usuario_id"] = usuario["id"]
             session["usuario_nome"] = usuario["nome"]

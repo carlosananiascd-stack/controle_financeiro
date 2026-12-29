@@ -58,45 +58,71 @@
 
             <nav class="menu">
 
-                <a href="/" class="menu-item active">
-                    <span>▦</span> Visão geral
-                </a>
+    <a href="/" class="menu-item active">
+        <span>▦</span> Visão geral
+    </a>
 
-                <a href="/receitas" class="menu-item">
-                     <span>↗</span> Salário e receitas
-                </a>
+    <a href="/receitas" class="menu-item">
+        <span>↗</span> Salário e receitas
+    </a>
 
-                <a href="/gastos-essenciais" class="menu-item">
-                    <span>⌂</span> Gastos essenciais
-                </a>
+    <a href="/gastos-essenciais" class="menu-item">
+        <span>⌂</span> Gastos essenciais
+    </a>
 
-                <a href="/gastos-nao-essenciais" class="menu-item">
-                    <span>◇</span> Gastos não essenciais
-                </a>
+    <a href="/gastos-nao-essenciais" class="menu-item">
+        <span>◇</span> Gastos não essenciais
+    </a>
 
-                <a href="/cartoes" class="menu-item">
-                    <span>▣</span> Cartões de crédito
-                </a>
+    <a href="/cartoes" class="menu-item">
+        <span>▣</span> Cartões de crédito
+    </a>
 
-                <a href="/orcamentos" class="menu-item">
-                    <span>◉</span> Orçamento mensal
-                </a>
+    <a href="/orcamentos" class="menu-item">
+        <span>◉</span> Orçamento mensal
+    </a>
 
-                <a href="/metas" class="menu-item">
-                    <span>◎</span> Metas financeiras
-                </a>
+    <a href="/metas" class="menu-item">
+        <span>◎</span> Metas financeiras
+    </a>
 
-                <a href="/relatorios" class="menu-item">
-                    <span>▤</span> Relatórios
-                </a>
+    <a href="/relatorios" class="menu-item">
+        <span>▤</span> Relatórios
+    </a>
 
-                <a href="/assistente" class="menu-item">
-                    <span>✦</span> Assistente financeiro
-                </a>
+    <a href="/assistente" class="menu-item">
+        <span>✦</span> Assistente financeiro
+    </a>
 
+    <!-- BOTÃO SAIR -->
+    <form method="POST"
+          action="{{ url_for('logout_usuario') }}"
+          style="width: 100%; margin-top: 8px;">
 
-            </nav>
+        <input type="hidden"
+               name="csrf_token"
+               value="{{ csrf_auth_token }}">
 
+        <button type="submit"
+                class="menu-item"
+                style="
+                    display: block;
+                    width: 100%;
+                    box-sizing: border-box;
+                    border: none;
+                    background: transparent;
+                    text-align: left;
+                    color: #FCA5A5;
+                    cursor: pointer;
+                    font-family: inherit;
+                ">
+            <span>↪</span> Sair
+        </button>
+
+    </form>
+
+</nav>
+            
             <div class="sidebar-bottom">
                 <strong>Controle financeiro</strong>
                 <p>Organize seu dinheiro e acompanhe sua evolução.</p>

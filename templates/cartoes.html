@@ -76,6 +76,31 @@
             
         </nav>
 
+        <!-- BOTÃO SAIR -->
+<form method="POST"
+      action="{{ url_for('logout_usuario') }}"
+      style="width: 100%; margin-top: 8px;">
+
+    <input type="hidden"
+           name="csrf_token"
+           value="{{ csrf_auth_token }}">
+
+    <button type="submit"
+            class="menu-item"
+            style="
+                width: 100%;
+                border: none;
+                background: transparent;
+                text-align: left;
+                color: #FCA5A5;
+                cursor: pointer;
+                font-family: inherit;
+            ">
+        <span>↪</span> Sair
+    </button>
+
+</form>
+
         <div class="sidebar-bottom">
 
             <strong>Controle financeiro</strong>
